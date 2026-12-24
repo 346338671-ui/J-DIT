@@ -1,0 +1,1771 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+J-DIT Workbench — 数据完整性校验后端
+====================================
+独立 HTTP 服务，提供文件系统扫描、xxHash3/MD5 哈希、MHL 解析、比对功能。
+
+校验策略（三层）:
+  第一层：文件数量 + 字节数比对（秒级~分钟级）
+  第二层：xxHash3 哈希（比 MD5 快 10-15 倍，碰撞率 2^-64）
+  第三层：MHL 读取（Silverstack/ShotPut Pro 已生成的 MD5，零计算）
+
+端点:
+  GET  /                         → 静态 HTML（注入本次启动的访问令牌）
+  GET  /ping                     → 健康检查（不含敏感信息）
+  POST /api/select_folder        → 原生文件夹选择对话框（需令牌）
+  POST /api/scan                 → 递归扫描文件夹（需令牌）
+  POST /api/compare              → 比对源与目标（需令牌；async=true 时后台运行）
+  GET  /api/compare/status       → 查询比对进度（需令牌）
+  GET  /api/compare/result       → 取比对结果（需令牌）
+  POST /api/compare/cancel       → 取消比对（需令牌）
+  POST /api/hash/start           → 启动哈希计算任务（需令牌）
+  GET  /api/hash/status          → 查询哈希进度（需令牌）
+  POST /api/mhl/parse            → 解析 MHL 文件（需令牌）
+  POST /api/mhl/create           → 生成 ASC MHL v2.0 历史清单（需令牌）
+
+安全说明（v2.4 起）:
+  服务只绑 127.0.0.1，且 /api/* 必须携带启动时随机生成的令牌
+  （X-JDIT-Token 头，令牌只注入本服务自己发出的页面），同时校验
+  Host 与 Origin。任意第三方网页无法再调用本地接口扫描文件系统。
+
+作者: Jamie
+"""
+import os
+import sys
+import json
+import time
+import hmac
+import secrets
+import hashlib
+import threading
+import subprocess
+import socket
+from datetime import datetime, timezone
+import urllib.parse
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from pathlib import Path
+
+VERSION = "2.5"
+
+# ============================================================
+# 哈希引擎：优先 xxHash3（快 10-15 倍），fallback MD5
+# ============================================================
+try:
+    import xxhash
+    _HAS_XXHASH = True
+except ImportError:
+    xxhash = None
+    _HAS_XXHASH = False
+
+_HASH_NAME = "xxHash3-128" if _HAS_XXHASH else "MD5"
+_HASH_ALGO = "xxh3_128" if _HAS_XXHASH else "md5"
+
+# MHL 里可能出现的哈希算法名 → 内部键
+_HASH_ALIASES = {
+    "md5": "md5",
+    "sha1": "sha1",
+    "sha256": "sha256",
+    "xxh64": "xxh64", "xxhash64": "xxh64", "xxh64be": "xxh64",
+    "xxh3": "xxh3_128", "xxh128": "xxh3_128", "xxhash128": "xxh3_128",
+    "xxh3_128": "xxh3_128", "xxh3-128": "xxh3_128",
+}
+
+
+def normalize_hash_algo(name):
+    if not name:
+        return None
+    return _HASH_ALIASES.get(str(name).strip().lower().replace(" ", ""))
+
+
+def compute_hash_algo(filepath, algorithm=None, block_size=8 * 1024 * 1024):
+    """按指定算法分块算哈希。xxhash 不可用时 xxh* 抛错，由调用方决定降级。"""
+    algo = normalize_hash_algo(algorithm) or _HASH_ALGO
+    if algo == "xxh3_128":
+        if not _HAS_XXHASH:
+            raise RuntimeError("xxhash 未安装，无法计算 xxHash3")
+        h = xxhash.xxh3_128()
+    elif algo == "xxh64":
+        if not _HAS_XXHASH:
+            raise RuntimeError("xxhash 未安装，无法计算 xxHash64")
+        h = xxhash.xxh64()
+    elif algo in ("md5", "sha1", "sha256"):
+        h = hashlib.new(algo)
+    else:
+        raise ValueError(f"不支持的哈希算法: {algorithm}")
+    with open(filepath, "rb") as f:
+        while True:
+            block = f.read(block_size)
+            if not block:
+                break
+            h.update(block)
+    return h.hexdigest()
+
+
+def compute_hash(filepath, block_size=8 * 1024 * 1024):
+    return compute_hash_algo(filepath, _HASH_ALGO, block_size)
+
+# ============================================================
+# 配置
+# ============================================================
+PORT = 8765
+# 本次启动的访问令牌：只注入本服务发出的页面，第三方网页拿不到
+API_TOKEN = os.environ.get("J_DIT_TOKEN") or secrets.token_urlsafe(32)
+_ALLOWED_HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}", f"[::1]:{PORT}"}
+_ALLOWED_ORIGINS = {f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}",
+                    f"http://[::1]:{PORT}"}
+_MAX_BODY_BYTES = 1024 * 1024
+_MAX_BACKUP_BYTES = 16 * 1024 * 1024
+# 前端库本地化：libs/ 与 HTML 同目录，断网可用，不再依赖 CDN
+_LIB_WHITELIST = {
+    'xlsx.full.min.js', 'pdf.min.js', 'pdf.worker.min.js',
+    'jspdf.umd.min.js', 'jspdf.plugin.autotable.min.js', 'html2canvas.min.js',
+}
+# 项目数据自动备份目录（浏览器清缓存后可恢复）
+if sys.platform == 'darwin':
+    BACKUP_DIR = os.environ.get('J_DIT_BACKUP_DIR') or os.path.expanduser(
+        '~/Library/Application Support/J-DIT Workbench/backups')
+else:
+    BACKUP_DIR = os.environ.get('J_DIT_BACKUP_DIR') or os.path.expanduser(
+        '~/.local/share/j-dit-workbench/backups')
+HTML_FILE = os.environ.get("J_DIT_HTML_FILE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "J-DIT_Workbench.html")
+LIBS_DIR = os.path.join(os.path.dirname(os.path.abspath(HTML_FILE)), 'libs')
+
+# 排除的文件名/目录名（macOS 隐藏文件 + 系统目录）
+EXCLUDE_NAMES = {
+    ".DS_Store",
+    ".Spotlight-V100",
+    ".Trashes",
+    ".fseventsd",
+    "Thumbs.db",
+    "@__thumb",
+    ".SYNOLOGY_JOURNAL_DATA",
+}
+
+EXCLUDE_PREFIXES = (
+    "._",
+    "._.",
+)
+
+FOLDER_PICKER_SCRIPT = '''
+set chosenFolder to choose folder with prompt "选择要校验的文件夹"
+return POSIX path of chosenFolder
+'''
+
+# ============================================================
+# 文件系统扫描
+# ============================================================
+def scan_folder(root_path):
+    """
+    递归扫描文件夹，返回文件清单。
+    
+    返回: {
+        "root": "/Volumes/CARD_A",
+        "files": {
+            "relative/path/to/file.mxf": {
+                "size": 12345678,
+                "mtime": 1700000000.0,
+            },
+            ...
+        },
+        "total_count": 1247,
+        "total_size": 485632418816,
+        "scan_time": 2.34
+    }
+    """
+    start = time.time()
+    files = {}
+    total_count = 0
+    total_size = 0
+    errors = []          # 不可读/不可访问项：必须上报，不能静默跳过后仍判 pass
+    root = os.path.abspath(root_path)
+
+    def _on_walk_error(err):
+        errors.append({"path": getattr(err, "filename", "") or root,
+                       "error": str(err)})
+
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False,
+                                                onerror=_on_walk_error):
+        # 过滤排除目录（原地修改 dirnames 阻止 os.walk 递归进去）
+        dirnames[:] = [d for d in dirnames
+                       if d not in EXCLUDE_NAMES
+                       and not any(d.startswith(p) for p in EXCLUDE_PREFIXES)]
+        
+        for fname in filenames:
+            # MHL 是校验元数据而非素材本身：不参与文件比对（单独解析报告），
+            # 否则两边 MHL 内容不同会被误报为数据差异
+            if fname.lower().endswith('.mhl'):
+                continue
+            # 排除隐藏文件
+            if fname in EXCLUDE_NAMES:
+                continue
+            if any(fname.startswith(p) for p in EXCLUDE_PREFIXES):
+                continue
+            
+            fullpath = os.path.join(dirpath, fname)
+            relpath = os.path.relpath(fullpath, root)
+            
+            try:
+                stat = os.stat(fullpath, follow_symlinks=False)
+                size = stat.st_size
+                mtime = stat.st_mtime
+            except (OSError, PermissionError) as e:
+                errors.append({"path": relpath, "error": str(e)})
+                continue
+
+            # 跳过设备文件、管道等非常规文件（符号链接不跟随，单独记录）
+            if os.path.islink(fullpath):
+                errors.append({"path": relpath, "error": "符号链接，未跟随校验"})
+                continue
+            if not os.path.isfile(fullpath):
+                errors.append({"path": relpath, "error": "非常规文件，未校验"})
+                continue
+            
+            files[relpath] = {"size": size, "mtime": mtime}
+            total_count += 1
+            total_size += size
+    
+    elapsed = time.time() - start
+    return {
+        "root": root,
+        "files": files,
+        "total_count": total_count,
+        "total_size": total_size,
+        "scan_time": round(elapsed, 3),
+        "errors": errors[:500],
+        "error_count": len(errors),
+    }
+
+
+# ============================================================
+# 比对逻辑
+# ============================================================
+def build_tree(src_files, tgt_files, smart_match=False):
+    """
+    构建源 vs 目标的合并树形结构（单目标，保留兼容）。
+    """
+    return build_multi_tree(src_files, [tgt_files], smart_match)
+
+
+def build_multi_tree(src_files, tgt_files_list, smart_match=False):
+    """
+    构建源 vs 多个目标的合并树形结构，用于前端左右并排对比。
+
+    src_files: {relpath: {size, ...}}
+    tgt_files_list: [{relpath: {size, ...}}, ...]  # 多个目标
+
+    返回: [{name, type, src_size, targets: [{size, status, name}, ...], children?}]
+
+    status: "match" | "mismatch" | "missing_tgt" | "missing_src"
+
+    说明：
+    - 文件按 basename 精确匹配（同名文件比大小）。
+    - 文件夹先按 basename 精确匹配；若 basename 不同但内部文件签名完全一致，
+      则按内容签名配对，target.name 记录目标实际文件夹名，并在前端显示为「⚠️名称不同」。
+    - 文件夹的 status 由其子节点综合决定，不再因文件夹自身名称不同直接标记为 mismatch。
+    """
+    n_targets = len(tgt_files_list)
+
+    def _nested(files):
+        """把 flat 的相对路径映射转成嵌套 dict"""
+        root = {}
+        for relpath, info in files.items():
+            parts = relpath.split("/")
+            node = root
+            for i, part in enumerate(parts):
+                if part not in node:
+                    node[part] = {"__children__": {}}
+                if i == len(parts) - 1:
+                    node[part]["__is_file__"] = True
+                    node[part]["__size__"] = info["size"]
+                    node[part]["__hash__"] = info.get("hash")
+                    node[part]["__hash_algo__"] = info.get("hash_function")
+                    node[part]["__hash_error__"] = info.get("hash_error")
+                node = node[part]["__children__"]
+        return root
+
+    def _folder_sig(node):
+        """文件夹内容签名：所有后代文件 basename 的 frozenset"""
+        sig = set()
+        for name, info in node.items():
+            if info.get("__is_file__"):
+                sig.add(name)
+            else:
+                sig.update(_folder_sig(info.get("__children__", {})))
+        return frozenset(sig)
+
+    def _status(src_info, tgt_info):
+        src_sz = src_info["__size__"] if src_info else None
+        tgt_sz = tgt_info["__size__"] if tgt_info else None
+        if src_sz is not None and tgt_sz is not None:
+            if src_sz != tgt_sz:
+                return "mismatch"
+            if src_info.get("__hash_error__") or tgt_info.get("__hash_error__"):
+                return "hash_error"
+            sh, th = src_info.get("__hash__"), tgt_info.get("__hash__")
+            if sh and th and sh.lower() != th.lower():
+                return "hash_mismatch"
+            return "match"
+        elif src_sz is not None:
+            return "missing_tgt"
+        else:
+            return "missing_src"
+
+    def _merge(src_dict, tgt_dicts):
+        """递归合并 src_dict 与 n_targets 个目标 dict。"""
+        all_names = set(src_dict.keys())
+        for td in tgt_dicts:
+            all_names |= set(td.keys())
+
+        file_names = {n for n in all_names
+                      if (n in src_dict and src_dict[n].get("__is_file__"))
+                      or any(n in td and td[n].get("__is_file__") for td in tgt_dicts)}
+        folder_names = all_names - file_names
+
+        items = []
+
+        # === 文件：按 basename 精确匹配 ===
+        for name in sorted(file_names):
+            src_info = src_dict.get(name)
+            tgt_infos = [td.get(name) for td in tgt_dicts]
+            src_size = src_info["__size__"] if src_info else None
+            tgt_sizes = [ti["__size__"] if ti else None for ti in tgt_infos]
+            tgt_statuses = [_status(src_info, ti) for ti in tgt_infos]
+            items.append({
+                "name": name,
+                "type": "file",
+                "src_size": src_size,
+                "targets": [{"size": ts, "status": st, "name": name} for ts, st in zip(tgt_sizes, tgt_statuses)],
+                "status": "match" if all(s == "match" for s in tgt_statuses) else "mismatch",
+            })
+
+        # === 文件夹：按 basename 优先匹配，签名兜底匹配 ===
+        # 先建立每个目标文件夹的签名映射
+        tgt_sig_maps = []
+        for ti in range(n_targets):
+            sig_map = {}
+            for name, node in tgt_dicts[ti].items():
+                if name in file_names:
+                    continue
+                sig = _folder_sig(node.get("__children__", {}))
+                sig_map.setdefault(sig, []).append(name)
+            tgt_sig_maps.append(sig_map)
+
+        # 记录每个目标中哪些文件夹已经被配对
+        tgt_used = [set() for _ in range(n_targets)]
+
+        for src_name in sorted(folder_names):
+            if src_name not in src_dict:
+                continue
+            src_node = src_dict[src_name]
+            src_sig = _folder_sig(src_node.get("__children__", {}))
+
+            paired_target_names = []
+            tgt_children_list = []
+            for ti in range(n_targets):
+                found = None
+                # 1) 同名匹配
+                if src_name in tgt_dicts[ti]:
+                    found = src_name
+                # 2) 签名匹配（找未使用的）
+                elif src_sig in tgt_sig_maps[ti]:
+                    available = [n for n in tgt_sig_maps[ti][src_sig] if n not in tgt_used[ti]]
+                    if available:
+                        found = available[0]
+                if found is not None:
+                    tgt_used[ti].add(found)
+                paired_target_names.append(found)
+                tgt_children_list.append(
+                    tgt_dicts[ti][found].get("__children__", {}) if found else {}
+                )
+
+            children = _merge(src_node.get("__children__", {}), tgt_children_list)
+            src_total = sum(c.get("src_size") or 0 for c in children)
+            tgt_totals = [sum(c["targets"][ti]["size"] or 0 for c in children) for ti in range(n_targets)]
+
+            # 文件夹本层状态由子节点状态综合决定
+            tgt_statuses = []
+            for ti in range(n_targets):
+                child_statuses = [c["targets"][ti]["status"] for c in children]
+                if all(s == "missing_src" for s in child_statuses):
+                    tgt_statuses.append("missing_src")
+                elif all(s == "missing_tgt" for s in child_statuses):
+                    tgt_statuses.append("missing_tgt")
+                elif all(s == "match" for s in child_statuses):
+                    tgt_statuses.append("match")
+                else:
+                    tgt_statuses.append("mismatch")
+
+            target_entries = [
+                {"size": tgt_totals[ti], "status": tgt_statuses[ti], "name": paired_target_names[ti]}
+                for ti in range(n_targets)
+            ]
+
+            all_child_match = all(c["status"] == "match" for c in children)
+            items.append({
+                "name": src_name,
+                "type": "folder",
+                "src_size": src_total,
+                "targets": target_entries,
+                "status": "match" if all_child_match else "mismatch",
+                "children": children,
+            })
+
+        # === 未配对的目标文件夹（源中没有）===
+        for ti in range(n_targets):
+            for tgt_name in sorted(tgt_dicts[ti].keys()):
+                if tgt_name in file_names or tgt_name in tgt_used[ti]:
+                    continue
+                tgt_node = tgt_dicts[ti][tgt_name]
+                empty_dicts = [{} for _ in range(n_targets)]
+                empty_dicts[ti] = tgt_node.get("__children__", {})
+                children = _merge({}, empty_dicts)
+                tgt_totals = [sum(c["targets"][t]["size"] or 0 for c in children) for t in range(n_targets)]
+                tgt_statuses = []
+                for t in range(n_targets):
+                    child_statuses = [c["targets"][t]["status"] for c in children]
+                    if all(s == "missing_src" for s in child_statuses):
+                        tgt_statuses.append("missing_src")
+                    elif all(s == "missing_tgt" for s in child_statuses):
+                        tgt_statuses.append("missing_tgt")
+                    elif all(s == "match" for s in child_statuses):
+                        tgt_statuses.append("match")
+                    else:
+                        tgt_statuses.append("mismatch")
+                targets = [{"size": tgt_totals[t], "status": tgt_statuses[t], "name": tgt_name if t == ti else None} for t in range(n_targets)]
+                items.append({
+                    "name": tgt_name,
+                    "type": "folder",
+                    "src_size": 0,
+                    "targets": targets,
+                    "status": "mismatch",
+                    "children": children,
+                })
+
+        return items
+
+    src_root = _nested(src_files)
+    tgt_roots = [_nested(tgt) for tgt in tgt_files_list]
+    return _merge(src_root, tgt_roots)
+
+
+def build_smart_merged_tree(src_files, tgt_files_list, src_name=None, tgt_names=None):
+    """
+    已废弃：保留函数签名以兼容旧代码，内部直接调用 build_multi_tree。
+    智能匹配功能已移除，统一使用深度内容对比。
+    """
+    return build_multi_tree(src_files, tgt_files_list)
+    if tgt_names is None:
+        tgt_names = [None] * len(tgt_files_list)
+
+    def build_nested(files):
+        root = {}
+        for relpath, info in files.items():
+            parts = relpath.split("/")
+            node = root
+            for i, part in enumerate(parts):
+                if part not in node:
+                    node[part] = {"__children__": {}}
+                if i == len(parts) - 1:
+                    node[part]["__is_file__"] = True
+                    node[part]["__size__"] = info["size"]
+                node = node[part]["__children__"]
+        return root
+
+    def folder_sig(node):
+        """递归内容签名：所有文件 basename 的 frozenset（不含大小，仅按文件名配对）"""
+        sig = set()
+        for name, info in node.items():
+            if info.get("__is_file__"):
+                sig.add(name)
+            else:
+                sig.update(folder_sig(info.get("__children__", {})))
+        return frozenset(sig)
+
+    src_root = build_nested(src_files)
+    tgt_roots = [build_nested(tgt) for tgt in tgt_files_list]
+    n_targets = len(tgt_files_list)
+
+    # 虚拟文件夹包装：如果根级只有文件（无子文件夹），包装成虚拟文件夹
+    # 使其能与对方的子文件夹按内容签名配对
+    def wrap_if_needed(root_dict, name):
+        """如果根级只有文件无文件夹，包装成虚拟文件夹"""
+        has_files = any(v.get("__is_file__") for v in root_dict.values())
+        has_folders = any(not v.get("__is_file__") for v in root_dict.values())
+        if has_files and not has_folders and root_dict:
+            return {name: {"__children__": dict(root_dict)}}
+        return root_dict
+
+    if src_name:
+        src_root = wrap_if_needed(src_root, src_name)
+    for i, tgt_root in enumerate(tgt_roots):
+        tn = tgt_names[i] if i < len(tgt_names) else None
+        if tn:
+            tgt_roots[i] = wrap_if_needed(tgt_root, tn)
+
+    def _status(src_sz, tgt_sz):
+        if src_sz is not None and tgt_sz is not None:
+            return "match" if src_sz == tgt_sz else "mismatch"
+        elif src_sz is not None:
+            return "missing_tgt"
+        else:
+            return "missing_src"
+
+    def _merge(src_dict, tgt_dicts):
+        items = []
+        src_names = set(src_dict.keys())
+        for td in tgt_dicts:
+            src_names |= set(td.keys())
+
+        src_files_here = {n: src_dict[n] for n in src_names if n in src_dict and src_dict[n].get("__is_file__")}
+        src_folders_here = {n: src_dict[n] for n in src_names if n in src_dict and not src_dict[n].get("__is_file__")}
+        tgt_files_here = []
+        tgt_folders_here = []
+        for td in tgt_dicts:
+            tgt_files_here.append({n: td[n] for n in src_names if n in td and td[n].get("__is_file__")})
+            tgt_folders_here.append({n: td[n] for n in src_names if n in td and not td[n].get("__is_file__")})
+
+        all_file_names = set(src_files_here.keys())
+        for tfh in tgt_files_here:
+            all_file_names |= set(tfh.keys())
+        for name in sorted(all_file_names):
+            src_info = src_files_here.get(name)
+            tgt_infos = [tfh.get(name) for tfh in tgt_files_here]
+            src_size = src_info["__size__"] if src_info else None
+            tgt_sizes = [ti["__size__"] if ti else None for ti in tgt_infos]
+            tgt_statuses = [_status(src_size, ts) for ts in tgt_sizes]
+            items.append({
+                "name": name, "type": "file", "src_size": src_size,
+                "targets": [{"size": ts, "status": st, "name": name} for ts, st in zip(tgt_sizes, tgt_statuses)],
+                "status": "match" if all(s == "match" for s in tgt_statuses) else "mismatch",
+            })
+
+        tgt_sig_maps = []
+        tgt_used = [set() for _ in range(n_targets)]
+        for ti in range(n_targets):
+            sig_map = {}
+            for name, node in tgt_folders_here[ti].items():
+                sig = folder_sig(node.get("__children__", {}))
+                sig_map.setdefault(sig, []).append(name)
+            tgt_sig_maps.append(sig_map)
+            for sig, names in sig_map.items():
+                print(f"[SMART MATCH] 目标{ti} 文件夹签名: {names} → sig={set(sig)}")
+
+        # 源文件夹逐个配对
+        for src_name in sorted(src_folders_here.keys()):
+            src_node = src_folders_here[src_name]
+            src_sig = folder_sig(src_node.get("__children__", {}))
+            tgt_names = []
+            tgt_children_list = []
+            for ti in range(n_targets):
+                found = None
+                if src_sig in tgt_sig_maps[ti]:
+                    available = [n for n in tgt_sig_maps[ti][src_sig] if n not in tgt_used[ti]]
+                    if available:
+                        # 优先配同名文件夹，没有才取第一个可用
+                        same_name = [n for n in available if n == src_name]
+                        found = same_name[0] if same_name else available[0]
+                        tgt_used[ti].add(found)
+                print(f"[SMART MATCH] src='{src_name}' sig={set(src_sig)} → tgt[{ti}]='{found}'")
+                tgt_names.append(found)
+                tgt_children_list.append(
+                    tgt_folders_here[ti][found].get("__children__", {}) if found else {}
+                )
+            children = _merge(src_node.get("__children__", {}), tgt_children_list)
+            src_total = sum(c.get("src_size") or 0 for c in children)
+            tgt_totals = [sum(c["targets"][ti]["size"] or 0 for c in children) for ti in range(n_targets)]
+            tgt_statuses = []
+            for ti in range(n_targets):
+                child_statuses = [c["targets"][ti]["status"] for c in children]
+                if all(s == "missing_src" for s in child_statuses):
+                    tgt_statuses.append("missing_src")
+                elif all(s == "missing_tgt" for s in child_statuses):
+                    tgt_statuses.append("missing_tgt")
+                elif all(s == "match" for s in child_statuses):
+                    tgt_statuses.append("match")
+                else:
+                    tgt_statuses.append("mismatch")
+            all_child_match = all(c["status"] == "match" for c in children)
+            items.append({
+                "name": src_name, "type": "folder", "src_size": src_total,
+                "targets": [{"size": tgt_totals[ti], "status": tgt_statuses[ti], "name": tgt_names[ti]} for ti in range(n_targets)],
+                "status": "match" if all_child_match else "mismatch",
+                "children": children,
+            })
+
+        # 未配对的目标文件夹
+        for ti in range(n_targets):
+            for tgt_name in sorted(tgt_folders_here[ti].keys()):
+                if tgt_name in tgt_used[ti]:
+                    continue
+                tgt_node = tgt_folders_here[ti][tgt_name]
+                tgt_children = tgt_node.get("__children__", {})
+                empty_dicts = [{} for _ in range(n_targets)]
+                empty_dicts[ti] = tgt_children
+                children = _merge({}, empty_dicts)
+                tgt_totals = [sum(c["targets"][t]["size"] or 0 for c in children) for t in range(n_targets)]
+                tgt_statuses = []
+                for t in range(n_targets):
+                    child_statuses = [c["targets"][t]["status"] for c in children]
+                    if all(s == "missing_src" for s in child_statuses):
+                        tgt_statuses.append("missing_src")
+                    elif all(s == "missing_tgt" for s in child_statuses):
+                        tgt_statuses.append("missing_tgt")
+                    elif all(s == "match" for s in child_statuses):
+                        tgt_statuses.append("match")
+                    else:
+                        tgt_statuses.append("mismatch")
+                tgt_result = [{"size": tgt_totals[t], "status": tgt_statuses[t], "name": tgt_name if t == ti else None} for t in range(n_targets)]
+                items.append({
+                    "name": tgt_name, "type": "folder", "src_size": 0,
+                    "targets": tgt_result, "status": "mismatch", "children": children,
+                })
+        return items
+
+    return _merge(src_root, tgt_roots)
+
+def compare_lists(source, target):
+    """
+    比对源文件清单与目标文件清单。
+    
+    返回: {
+        "match": [...],           # 大小一致
+        "size_mismatch": [...],    # 大小不同
+        "missing_in_target": [...], # 源有目标无
+        "extra_in_target": [...],   # 目标有源无
+        "match_count": N,
+        "mismatch_count": N,
+        "tree": [...],             # 合并树形结构（左右对比用）
+    }
+    """
+    src_files = source["files"]
+    tgt_files = target["files"]
+    
+    match = []
+    size_mismatch = []
+    hash_mismatch = []
+    hash_errors = []
+    missing_in_target = []
+    extra_in_target = []
+
+    for relpath, src_info in src_files.items():
+        if relpath not in tgt_files:
+            missing_in_target.append({
+                "path": relpath,
+                "src_size": src_info["size"],
+                "tgt_size": None,
+                "src_hash": src_info.get("hash"),
+                "tgt_hash": None,
+            })
+        else:
+            tgt_info = tgt_files[relpath]
+            if src_info["size"] == tgt_info["size"]:
+                entry = {
+                    "path": relpath,
+                    "src_size": src_info["size"],
+                    "tgt_size": tgt_info["size"],
+                    "src_hash": src_info.get("hash"),
+                    "tgt_hash": tgt_info.get("hash"),
+                    "hash_function": src_info.get("hash_function") or tgt_info.get("hash_function"),
+                }
+                if src_info.get("hash_error") or tgt_info.get("hash_error"):
+                    entry["error"] = src_info.get("hash_error") or tgt_info.get("hash_error")
+                    hash_errors.append(entry)
+                elif (src_info.get("hash") and tgt_info.get("hash")
+                      and src_info["hash"].lower() != tgt_info["hash"].lower()):
+                    # 同大小但内容不同：必须算差异，绝不能判 pass
+                    entry["hash_match"] = False
+                    hash_mismatch.append(entry)
+                else:
+                    entry["hash_match"] = (True if src_info.get("hash")
+                                           and tgt_info.get("hash") else None)
+                    match.append(entry)
+            else:
+                size_mismatch.append({
+                    "path": relpath,
+                    "src_size": src_info["size"],
+                    "tgt_size": tgt_info["size"],
+                    "src_hash": src_info.get("hash"),
+                    "tgt_hash": tgt_info.get("hash"),
+                })
+    
+    for relpath, tgt_info in tgt_files.items():
+        if relpath not in src_files:
+            extra_in_target.append({
+                "path": relpath,
+                "src_size": None,
+                "tgt_size": tgt_info["size"],
+                "src_hash": None,
+                "tgt_hash": tgt_info.get("hash"),
+            })
+    
+    return {
+        "match": match,
+        "size_mismatch": size_mismatch,
+        "hash_mismatch": hash_mismatch,
+        "hash_errors": hash_errors,
+        "missing_in_target": missing_in_target,
+        "extra_in_target": extra_in_target,
+        "match_count": len(match),
+        "mismatch_count": (len(size_mismatch) + len(hash_mismatch)
+                           + len(hash_errors) + len(missing_in_target)
+                           + len(extra_in_target)),
+        "tree": build_tree(src_files, tgt_files),
+    }
+
+
+# ============================================================
+# MHL 解析（Media Hash List，XML 格式）
+# ============================================================
+def _local_tag(elem):
+    return elem.tag.rsplit('}', 1)[-1].lower() if isinstance(elem.tag, str) else ''
+
+
+def _normalize_mhl_path(raw, mhl_dir):
+    relpath = (raw or '').strip()
+    if relpath.startswith('file://'):
+        relpath = urllib.parse.unquote(urllib.parse.urlparse(relpath).path)
+    relpath = relpath.replace('\\', '/')
+    if os.path.isabs(relpath):
+        try:
+            relpath = os.path.relpath(relpath, mhl_dir)
+        except ValueError:
+            pass
+    relpath = os.path.normpath(relpath).replace(os.sep, '/')
+    while relpath.startswith('./'):
+        relpath = relpath[2:]
+    return relpath
+
+
+def parse_mhl(mhl_path):
+    """解析 MHL（兼容命名空间、<hash>+<hashfunction> 与 <md5>/<xxh64> 等标签写法）。"""
+    import xml.etree.ElementTree as ET
+    try:
+        root_elem = ET.parse(mhl_path).getroot()
+    except Exception as e:
+        return {"error": f"MHL 解析失败: {e}", "files": {}, "count": 0,
+                "mhl_path": mhl_path}
+    files = {}
+    mhl_dir = os.path.dirname(os.path.abspath(mhl_path))
+    for elem in root_elem.iter():
+        if _local_tag(elem) not in ('file', 'hash'):
+            continue
+        children = {}
+        for child in elem:
+            children.setdefault(_local_tag(child), (child.text or '').strip())
+        if not children.get('path'):
+            continue
+        info = {}
+        path_el = next((c for c in elem if _local_tag(c) == 'path'), None)
+        if path_el is not None and path_el.get('size'):
+            try:
+                info['size'] = int(path_el.get('size'))
+            except ValueError:
+                info['size'] = None
+        if children.get('size'):
+            try:
+                info['size'] = int(children['size'])
+            except ValueError:
+                info['size'] = None
+        # 写法一：<hash>值</hash><hashfunction>md5</hashfunction>
+        if children.get('hash'):
+            info['hash'] = children['hash'].lower()
+            info['hash_function'] = normalize_hash_algo(
+                children.get('hashfunction')) or 'md5'
+        else:
+            # 写法二：<md5>值</md5> / <xxh64>值</xxh64> 等
+            for tag, value in children.items():
+                algo = normalize_hash_algo(tag)
+                if algo and value:
+                    info['hash'] = value.lower()
+                    info['hash_function'] = algo
+                    break
+        if 'hash' in info:
+            files[_normalize_mhl_path(children['path'], mhl_dir)] = info
+    return {"files": files, "count": len(files), "mhl_path": mhl_path}
+
+
+
+# ============================================================
+# ASC MHL v2.0 生成（与 CLI verify mhl create 同口径）
+# ============================================================
+MHL_NS = "urn:ASC:MHL:v2.0"
+MHL_CHAIN_NS = "urn:ASC:MHL:DIRECTORY:v2.0"
+MHL_ALGOS = ("c4", "md5", "sha1", "xxh128", "xxh3", "xxh64")
+_B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def _c4_of_digest(digest):
+    n = int.from_bytes(digest, "big")
+    chars = []
+    while n:
+        n, r = divmod(n, 58)
+        chars.append(_B58[r])
+    return "c4" + "".join(reversed(chars)).rjust(88, "1")
+
+
+def mhl_hash_file(path, algo):
+    if algo in ("md5", "sha1"):
+        h = hashlib.new(algo)
+    elif algo == "c4":
+        h = hashlib.sha512()
+    elif algo in ("xxh64", "xxh3", "xxh128"):
+        if not _HAS_XXHASH:
+            raise RuntimeError(f"算法 {algo} 需要 xxhash 库，本机未安装；请改用 md5")
+        h = {"xxh64": xxhash.xxh64, "xxh3": xxhash.xxh3_64,
+             "xxh128": xxhash.xxh3_128}[algo]()
+    else:
+        raise ValueError(f"不支持的 MHL 算法: {algo}")
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(8 * 1024 * 1024), b""):
+            h.update(chunk)
+    return _c4_of_digest(h.digest()) if algo == "c4" else h.hexdigest().lower()
+
+
+def _mhl_collect(root):
+    items, skipped = [], []
+    for dirpath, dirnames, filenames in os.walk(root):
+        keep = []
+        for d in sorted(dirnames):
+            full = os.path.join(dirpath, d)
+            if d == "ascmhl":
+                continue
+            if os.path.islink(full):
+                skipped.append(os.path.relpath(full, root).replace(os.sep, "/"))
+                continue
+            keep.append(d)
+        dirnames[:] = keep
+        for name in sorted(filenames):
+            if name == ".DS_Store":
+                continue
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if os.path.islink(full):
+                skipped.append(rel)
+                continue
+            if os.path.isfile(full):
+                st = os.stat(full)
+                items.append({"path": rel, "full": full, "size": st.st_size,
+                              "mtime": st.st_mtime})
+    items.sort(key=lambda x: x["path"])
+    return items, skipped
+
+
+def _iso_local(ts=None):
+    dt = datetime.fromtimestamp(ts).astimezone() if ts else datetime.now().astimezone()
+    return dt.isoformat(timespec="seconds")
+
+
+def create_mhl_history(root, algo=None, process="in-place"):
+    """在 root/ascmhl 建/追加 ASC MHL v2.0 历史，维护 ascmhl_chain.xml。"""
+    import xml.etree.ElementTree as ET
+    if process not in ("in-place", "transfer"):
+        raise ValueError("process 只支持 in-place 或 transfer")
+    algo = (algo or ("xxh64" if _HAS_XXHASH else "md5")).lower()
+    if algo not in MHL_ALGOS:
+        raise ValueError(f"不支持的 MHL 算法: {algo}")
+    items, skipped = _mhl_collect(root)
+    if not items:
+        raise ValueError("目录里没有可收录文件（空目录或全被忽略），不生成空清单")
+    for it in items:
+        it["hash"] = mhl_hash_file(it["full"], algo)
+    hist_dir = os.path.join(root, "ascmhl")
+    os.makedirs(hist_dir, exist_ok=True)
+    chain_path = os.path.join(hist_dir, "ascmhl_chain.xml")
+    entries = []
+    if os.path.isfile(chain_path):
+        chain_root = ET.parse(chain_path).getroot()
+        for el in chain_root.iter():
+            if _local_tag(el) != "hashlist":
+                continue
+            path = c4 = None
+            for child in el:
+                if _local_tag(child) == "path":
+                    path = (child.text or "").strip()
+                elif _local_tag(child) == "c4":
+                    c4 = (child.text or "").strip()
+            if path and c4:
+                try:
+                    seq = int(el.get("sequencenr") or len(entries) + 1)
+                except ValueError:
+                    seq = len(entries) + 1
+                entries.append({"sequencenr": seq, "path": path, "c4": c4})
+        entries.sort(key=lambda x: x["sequencenr"])
+    if not entries:
+        for name in sorted(os.listdir(hist_dir)):
+            if name.lower().endswith(".mhl"):
+                entries.append({"sequencenr": len(entries) + 1, "path": name,
+                                "c4": mhl_hash_file(os.path.join(hist_dir, name), "c4")})
+    prev = {}
+    for e in entries:
+        prev_path = os.path.join(hist_dir, os.path.basename(e["path"]))
+        if os.path.isfile(prev_path):
+            parsed = parse_mhl(prev_path)
+            for rel, info in (parsed.get("files") or {}).items():
+                # parse_mhl 只留一种算法；够定 verified/failed
+                algo_key = {"xxh3_128": "xxh128"}.get(info.get("hash_function"),
+                                                       info.get("hash_function"))
+                if algo_key and info.get("hash"):
+                    prev[rel] = {algo_key: info["hash"]}
+    actions = {}
+    for it in items:
+        old = prev.get(it["path"]) or {}
+        if not old:
+            actions[it["path"]] = "original"
+        elif algo in old:
+            actions[it["path"]] = "verified" if old[algo] == it["hash"] else "failed"
+        else:
+            check_algo = next((a for a in old
+                               if a in ("md5", "sha1", "c4") or _HAS_XXHASH), None)
+            actions[it["path"]] = (
+                "verified" if check_algo
+                and mhl_hash_file(it["full"], check_algo) == old[check_algo]
+                else "failed" if check_algo else "original")
+    generation = (max(e["sequencenr"] for e in entries) + 1) if entries else 1
+    now_utc = datetime.now(timezone.utc)
+    folder = os.path.basename(os.path.abspath(root)) or "root"
+    name = "%04d_%s_%s_%sZ.mhl" % (generation, folder,
+                                   now_utc.strftime("%Y-%m-%d"),
+                                   now_utc.strftime("%H%M%S"))
+    manifest = os.path.join(hist_dir, name)
+    if os.path.exists(manifest):
+        raise ValueError(f"清单文件已存在（同秒重复生成？）: {manifest}")
+    ET.register_namespace("", MHL_NS)
+    ns = "{%s}" % MHL_NS
+    root_el = ET.Element(ns + "hashlist", {"version": "2.0"})
+    creator = ET.SubElement(root_el, ns + "creatorinfo")
+    ET.SubElement(creator, ns + "creationdate").text = _iso_local()
+    ET.SubElement(creator, ns + "hostname").text = socket.gethostname() or "unknown"
+    ET.SubElement(creator, ns + "tool", {"version": VERSION}).text = "J-DIT Workbench"
+    proc = ET.SubElement(root_el, ns + "processinfo")
+    ET.SubElement(proc, ns + "process").text = process
+    ignore = ET.SubElement(proc, ns + "ignore")
+    for pat in (".DS_Store", "ascmhl/"):
+        ET.SubElement(ignore, ns + "pattern").text = pat
+    hashes = ET.SubElement(root_el, ns + "hashes")
+    for it in items:
+        h_el = ET.SubElement(hashes, ns + "hash")
+        ET.SubElement(h_el, ns + "path",
+                      {"size": str(it["size"]),
+                       "lastmodificationdate": _iso_local(it["mtime"])}).text = it["path"]
+        ET.SubElement(h_el, ns + algo,
+                      {"action": actions[it["path"]],
+                       "hashdate": _iso_local()}).text = it["hash"]
+    ET.indent(root_el, space="  ")
+    data = ET.tostring(root_el, encoding="utf-8", xml_declaration=True) + b"\n"
+    tmp = manifest + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, manifest)
+    entries.append({"sequencenr": generation, "path": name,
+                    "c4": _c4_of_digest(hashlib.sha512(data).digest())})
+    ET.register_namespace("", MHL_CHAIN_NS)
+    cns = "{%s}" % MHL_CHAIN_NS
+    chain_el = ET.Element(cns + "ascmhldirectory")
+    for e in entries:
+        h_el = ET.SubElement(chain_el, cns + "hashlist",
+                             {"sequencenr": str(e["sequencenr"])})
+        ET.SubElement(h_el, cns + "path").text = e["path"]
+        ET.SubElement(h_el, cns + "c4").text = e["c4"]
+    ET.indent(chain_el, space="  ")
+    tmp = chain_path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(ET.tostring(chain_el, encoding="utf-8", xml_declaration=True) + b"\n")
+    os.replace(tmp, chain_path)
+    counts = {}
+    for a in actions.values():
+        counts[a] = counts.get(a, 0) + 1
+    return {"manifest": manifest, "chain": chain_path, "generation": generation,
+            "algorithm": algo, "files": len(items), "actions": counts,
+            "skipped_symlinks": skipped}
+
+
+def find_mhl_files(folder_path):
+    """在文件夹中查找全部 MHL 文件（排序保证结果稳定）。"""
+    mhl_files = []
+    for dirpath, dirnames, filenames in os.walk(folder_path):
+        dirnames[:] = [d for d in dirnames
+                       if d not in EXCLUDE_NAMES
+                       and not any(d.startswith(p) for p in EXCLUDE_PREFIXES)]
+        for fname in filenames:
+            if fname.lower().endswith('.mhl'):
+                mhl_files.append(os.path.join(dirpath, fname))
+    return sorted(mhl_files)
+
+
+def apply_mhl_hashes(scan, folder_path):
+    """合并文件夹内全部 MHL，把哈希填入 scan；返回 (mhl文件数, 命中文件数, 错误列表)。"""
+    mhl_files = find_mhl_files(folder_path)
+    merged, errors = {}, []
+    for mhl_path in mhl_files:
+        result = parse_mhl(mhl_path)
+        if result.get('error'):
+            errors.append({'path': mhl_path, 'error': result['error']})
+        # MHL 内的相对路径以 MHL 所在目录为基准，换算到扫描根目录基准
+        mhl_dir = os.path.dirname(os.path.abspath(mhl_path))
+        prefix = os.path.relpath(mhl_dir, scan['root']).replace(os.sep, '/')
+        for relpath, info in result.get('files', {}).items():
+            key = relpath if prefix in ('.', '') else f"{prefix}/{relpath}"
+            merged[os.path.normpath(key).replace(os.sep, '/')] = info
+    hit = 0
+    for relpath, info in merged.items():
+        target = scan['files'].get(relpath)
+        if target is not None and info.get('hash'):
+            target['hash'] = info['hash']
+            target['hash_function'] = info.get('hash_function') or 'md5'
+            target['hash_source'] = 'mhl'
+            hit += 1
+    return len(mhl_files), hit, errors
+
+
+def ensure_pair_hashes(src_scan, tgt_scan, mode, progress=None, cancelled=None):
+    """为大小一致的文件对补齐可比哈希。
+
+    full：两边都现场算默认算法。
+    mhl ：已有 MHL 哈希优先；缺的一边按对方算法现场算；两边算法不同则
+          两边重算 MD5；两边都没有则按默认算法算（等同 full）。
+    progress(done_files, total_files, done_bytes, current_path) 可选回调。
+    返回实际现场计算的文件数。
+    """
+    pairs = []
+    for relpath, src_info in src_scan['files'].items():
+        tgt_info = tgt_scan['files'].get(relpath)
+        if tgt_info is not None and src_info['size'] == tgt_info['size']:
+            pairs.append(relpath)
+
+    # 先规划每个文件要算的算法，避免重复计算同一文件
+    plan = {}  # (side, relpath) -> algo
+    for relpath in pairs:
+        s = src_scan['files'][relpath]
+        t = tgt_scan['files'][relpath]
+        if mode == 'full':
+            plan[('src', relpath)] = _HASH_ALGO
+            plan[('tgt', relpath)] = _HASH_ALGO
+            continue
+        s_algo = normalize_hash_algo(s.get('hash_function')) if s.get('hash') else None
+        t_algo = normalize_hash_algo(t.get('hash_function')) if t.get('hash') else None
+        if s_algo and t_algo and s_algo == t_algo:
+            continue
+        if s_algo and not t_algo:
+            plan[('tgt', relpath)] = s_algo
+        elif t_algo and not s_algo:
+            plan[('src', relpath)] = t_algo
+        else:
+            # 两边都没有，或算法不同：统一重算（算法不同用 MD5 保证可比）
+            algo = 'md5' if (s_algo and t_algo) else _HASH_ALGO
+            plan[('src', relpath)] = algo
+            plan[('tgt', relpath)] = algo
+
+    total = len(plan)
+    done = 0
+    done_bytes = 0
+    for (side, relpath), algo in sorted(plan.items()):
+        if cancelled and cancelled():
+            raise InterruptedError('校验已取消')
+        scan = src_scan if side == 'src' else tgt_scan
+        info = scan['files'][relpath]
+        fullpath = os.path.join(scan['root'], relpath)
+        try:
+            info['hash'] = compute_hash_algo(fullpath, algo)
+            info['hash_function'] = algo
+            info['hash_source'] = 'computed'
+            info.pop('hash_error', None)
+        except Exception as e:
+            info['hash_error'] = f"{relpath}: {e}"
+        done += 1
+        done_bytes += info['size']
+        if progress:
+            progress(done, total, done_bytes, relpath)
+    return total
+
+
+# ============================================================
+# 比对执行（同步与异步共用同一逻辑，保证结论一致）
+# ============================================================
+def perform_compare(src_path, tgt_paths, mode, progress=None, cancelled=None):
+    """mode: size | full | mhl。返回与旧版兼容的结果 dict，并新增
+    verify_mode / verified_level / hash_mismatch / scan_errors 等字段。"""
+    if mode not in ('size', 'full', 'mhl'):
+        mode = 'size'
+    def report(phase, done=0, total=0, done_bytes=0, current=''):
+        if progress:
+            progress({'phase': phase, 'done_files': done, 'total_files': total,
+                      'done_bytes': done_bytes, 'current_file': current})
+    def check_cancel():
+        if cancelled and cancelled():
+            raise InterruptedError('校验已取消')
+
+    report('scan_source')
+    src_scan = scan_folder(src_path)
+    src_mhl_count = src_mhl_hit = 0
+    warnings = []
+    if mode == 'mhl':
+        src_mhl_count, src_mhl_hit, errs = apply_mhl_hashes(src_scan, src_path)
+        warnings += [e['error'] for e in errs]
+
+    target_results, tgt_file_lists = [], []
+    computed_total = 0
+    for tgt_path in tgt_paths:
+        check_cancel()
+        if not os.path.isdir(tgt_path):
+            target_results.append({'path': tgt_path, 'error': '路径不可访问'})
+            tgt_file_lists.append({})
+            continue
+        report('scan_target', current=tgt_path)
+        tgt_scan = scan_folder(tgt_path)
+        tgt_mhl_count = tgt_mhl_hit = 0
+        if mode == 'mhl':
+            tgt_mhl_count, tgt_mhl_hit, errs = apply_mhl_hashes(tgt_scan, tgt_path)
+            warnings += [e['error'] for e in errs]
+        if mode in ('full', 'mhl'):
+            report('hashing', current=tgt_path)
+            computed_total += ensure_pair_hashes(
+                src_scan, tgt_scan, mode,
+                progress=lambda d, t, b, cur: report('hashing', d, t, b, cur),
+                cancelled=cancelled)
+        diff = compare_lists(src_scan, tgt_scan)
+        tgt_file_lists.append(tgt_scan['files'])
+        scan_error_count = tgt_scan['error_count']
+        if diff['mismatch_count'] > 0:
+            status = 'fail'
+        elif scan_error_count > 0 or src_scan['error_count'] > 0:
+            status = 'warning'   # 有文件没验到，不能判 pass
+        else:
+            status = 'pass'
+        target_results.append({
+            'path': tgt_path,
+            'name': os.path.basename(tgt_path),
+            'total_count': tgt_scan['total_count'],
+            'total_size': tgt_scan['total_size'],
+            'total_size_formatted': format_size(tgt_scan['total_size']),
+            'scan_time': tgt_scan['scan_time'],
+            'mhl_found': tgt_mhl_count > 0,
+            'mhl_file_count': tgt_mhl_count,
+            'mhl_hit_count': tgt_mhl_hit,
+            'match_count': diff['match_count'],
+            'mismatch_count': diff['mismatch_count'],
+            'size_mismatch': diff['size_mismatch'][:500],
+            'hash_mismatch': diff['hash_mismatch'][:500],
+            'hash_mismatch_count': len(diff['hash_mismatch']),
+            'hash_errors': diff['hash_errors'][:500],
+            'missing_in_target': diff['missing_in_target'][:500],
+            'extra_in_target': diff['extra_in_target'][:500],
+            'total_mismatches': diff['mismatch_count'],
+            'match_rate': round(diff['match_count'] / max(src_scan['total_count'], 1) * 100, 2),
+            'status': status,
+            'scan_errors': tgt_scan['errors'],
+            'scan_error_count': scan_error_count,
+        })
+
+    if mode == 'size':
+        verified_level = '仅大小（未计算哈希）'
+        hash_algorithm = '无（仅大小）'
+    elif mode == 'full':
+        verified_level = f'大小 + {_HASH_NAME} 哈希（现场计算 {computed_total} 个文件）'
+        hash_algorithm = _HASH_NAME
+    else:
+        verified_level = (f'大小 + 哈希（优先 MHL，现场补算 {computed_total} 个文件）'
+                          if (src_mhl_hit or any(t.get('mhl_hit_count') for t in target_results))
+                          else f'大小 + {_HASH_NAME} 哈希（未找到可用 MHL，已现场计算）')
+        hash_algorithm = _HASH_NAME
+
+    return {
+        'source': {
+            'path': src_scan['root'],
+            'name': os.path.basename(src_scan['root']),
+            'total_count': src_scan['total_count'],
+            'total_size': src_scan['total_size'],
+            'total_size_formatted': format_size(src_scan['total_size']),
+            'scan_time': src_scan['scan_time'],
+            'mhl_found': src_mhl_count > 0,
+            'mhl_file_count': src_mhl_count,
+            'mhl_hit_count': src_mhl_hit,
+            'scan_errors': src_scan['errors'],
+            'scan_error_count': src_scan['error_count'],
+        },
+        'targets': target_results,
+        'tree': build_multi_tree(src_scan['files'], tgt_file_lists),
+        'hash_algorithm': hash_algorithm,
+        'verify_mode': mode,
+        'verified_level': verified_level,
+        'warnings': warnings,
+        'verify_time': time.strftime('%Y-%m-%d %H:%M:%S'),
+        'version': VERSION,
+        'smart_match': False,
+    }
+
+
+class CompareJob:
+    """后台比对任务：大容量哈希校验不阻塞 HTTP 请求，可查进度、可取消。"""
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.active = False
+        self.cancel = False
+        self.job_id = None
+        self.progress = {}
+        self.result = None
+        self.error = None
+        self.start_time = 0
+
+    def start(self, src_path, tgt_paths, mode):
+        with self._lock:
+            if self.active:
+                return None
+            self.active = True
+            self.cancel = False
+            self.job_id = secrets.token_urlsafe(12)
+            self.progress = {'phase': 'starting'}
+            self.result = None
+            self.error = None
+            self.start_time = time.time()
+            job_id = self.job_id
+        def _run():
+            try:
+                result = perform_compare(
+                    src_path, tgt_paths, mode,
+                    progress=lambda p: self._set_progress(p),
+                    cancelled=lambda: self.cancel)
+                with self._lock:
+                    self.result = result
+                    self.progress = {'phase': 'done'}
+            except InterruptedError:
+                with self._lock:
+                    self.error = '校验已取消'
+                    self.progress = {'phase': 'cancelled'}
+            except Exception as e:
+                with self._lock:
+                    self.error = str(e)
+                    self.progress = {'phase': 'error'}
+            finally:
+                with self._lock:
+                    self.active = False
+        threading.Thread(target=_run, daemon=True).start()
+        return job_id
+
+    def _set_progress(self, p):
+        with self._lock:
+            self.progress = p
+
+    def status(self, job_id):
+        with self._lock:
+            if job_id != self.job_id:
+                return None
+            elapsed = time.time() - self.start_time if self.start_time else 0
+            done_bytes = self.progress.get('done_bytes', 0)
+            return {
+                'job_id': job_id,
+                'active': self.active,
+                'done': (not self.active) and self.result is not None,
+                'error': self.error,
+                'progress': dict(self.progress),
+                'elapsed_seconds': round(elapsed, 1),
+                'speed_gbps': round(done_bytes / elapsed / (1024 ** 3), 2) if elapsed > 0 else 0,
+            }
+
+_compare_job = CompareJob()
+
+
+# ============================================================
+# 哈希计算任务管理（后台线程 + 进度查询）
+# ============================================================
+class HashJob:
+    """后台哈希计算任务"""
+    
+    def __init__(self):
+        self.active = False
+        self.cancel = False
+        self.completed = 0
+        self.total = 0
+        self.current_file = ""
+        self.speed = 0.0
+        self.start_time = 0
+        self.results = {}  # {relpath: hash}
+        self.error = None
+        self._lock = threading.Lock()
+        self._bytes_done = 0
+    
+    def status(self):
+        with self._lock:
+            elapsed = time.time() - self.start_time if self.start_time else 0
+            speed = self._bytes_done / elapsed / (1024**3) if elapsed > 0 else 0
+            remaining = (self.total - self.completed)
+            eta = remaining / (self.completed / elapsed) if self.completed > 0 and elapsed > 0 else 0
+            
+            return {
+                "active": self.active,
+                "completed": self.completed,
+                "total": self.total,
+                "current_file": self.current_file,
+                "speed_gbps": round(speed, 2),
+                "eta_seconds": round(eta, 1) if eta > 0 else None,
+                "error": self.error,
+                "done": self.completed >= self.total if self.total > 0 else False,
+            }
+
+_hash_job = HashJob()
+
+def run_hash_job(root_path, file_list, algorithm=None):
+    """
+    后台线程：对 file_list 中的文件计算哈希。
+    
+    file_list: [{"path": "rel/path", "size": N}, ...]
+    """
+    global _hash_job
+    
+    with _hash_job._lock:
+        _hash_job.active = True
+        _hash_job.cancel = False
+        _hash_job.completed = 0
+        _hash_job.total = len(file_list)
+        _hash_job.current_file = ""
+        _hash_job.start_time = time.time()
+        _hash_job.results = {}
+        _hash_job._bytes_done = 0
+        _hash_job.error = None
+    
+    for entry in file_list:
+        if _hash_job.cancel:
+            break
+        
+        relpath = entry["path"]
+        fullpath = os.path.normpath(os.path.join(root_path, relpath))
+        if os.path.commonpath([os.path.abspath(root_path), fullpath]) != os.path.abspath(root_path):
+            with _hash_job._lock:
+                _hash_job.error = f"{relpath}: 路径超出根目录，已拒绝"
+            continue
+        
+        with _hash_job._lock:
+            _hash_job.current_file = relpath
+        
+        try:
+            if os.path.isfile(fullpath):
+                h = compute_hash(fullpath)
+                with _hash_job._lock:
+                    _hash_job.results[relpath] = h
+                    _hash_job.completed += 1
+                    try:
+                        _hash_job._bytes_done += os.path.getsize(fullpath)
+                    except OSError:
+                        pass
+        except Exception as e:
+            with _hash_job._lock:
+                _hash_job.error = f"{relpath}: {e}"
+    
+    with _hash_job._lock:
+        _hash_job.active = False
+        _hash_job.current_file = ""
+
+
+# ============================================================
+# 文件夹选择（macOS osascript）
+# ============================================================
+def select_folder():
+    """通过 macOS 原生对话框选择文件夹"""
+    try:
+        result = subprocess.run(
+            ["osascript", "-e", FOLDER_PICKER_SCRIPT],
+            capture_output=True, text=True, timeout=120
+        )
+        if result.returncode == 0:
+            # osascript 返回的路径可能带引号或换行
+            path = result.stdout.strip().strip('"').strip("'")
+            if path and os.path.isdir(path):
+                return path
+        return None
+    except Exception:
+        return None
+
+
+# ============================================================
+# 格式化工具
+# ============================================================
+def format_size(bytes_val):
+    """字节数 → 人类可读"""
+    if bytes_val is None:
+        return "—"
+    if bytes_val == 0:
+        return "0 B"
+    for unit in ["B", "KB", "MB", "GB", "TB", "PB"]:
+        if abs(bytes_val) < 1024:
+            return f"{bytes_val:.1f} {unit}"
+        bytes_val /= 1024
+    return f"{bytes_val:.1f} EB"
+
+def format_duration(seconds):
+    """秒 → 人类可读"""
+    if seconds < 1:
+        return f"{seconds:.3f}秒"
+    if seconds < 60:
+        return f"{seconds:.1f}秒"
+    mins = int(seconds // 60)
+    secs = seconds % 60
+    if mins < 60:
+        return f"{mins}分{secs:.0f}秒"
+    hours = int(mins // 60)
+    mins = mins % 60
+    return f"{hours}时{mins}分"
+
+
+# ============================================================
+# HTTP 服务
+# ============================================================
+class VerifyHandler(BaseHTTPRequestHandler):
+
+    def log_message(self, format, *args):
+        pass
+
+    # ---------- 安全：Host / Origin / 令牌 ----------
+    def _host_origin_ok(self):
+        host = (self.headers.get('Host') or '').strip().lower()
+        if host not in _ALLOWED_HOSTS:
+            return False
+        origin = self.headers.get('Origin')
+        if origin and origin.strip().lower() not in _ALLOWED_ORIGINS:
+            return False
+        return True
+
+    def _token_ok(self):
+        supplied = self.headers.get('X-JDIT-Token') or ''
+        return hmac.compare_digest(supplied, API_TOKEN)
+
+    def _guard(self, require_token=True):
+        """返回 True 表示放行；否则已发送错误响应。"""
+        if not self._host_origin_ok():
+            self._send_json({'error': 'forbidden origin/host'}, 403)
+            return False
+        if require_token and not self._token_ok():
+            self._send_json(
+                {'error': 'unauthorized: 请通过 J-DIT Workbench App 打开页面'
+                          '（直接打开 HTML 文件无法调用校验服务）'}, 401)
+            return False
+        return True
+
+    def _send_json(self, data, code=200):
+        body = json.dumps(data, ensure_ascii=False, default=str).encode('utf-8')
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_html(self, content, code=200):
+        body = content.encode('utf-8')
+        self.send_response(code)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_body(self, max_bytes=_MAX_BODY_BYTES):
+        """返回 dict；请求体过大或 JSON 无效时返回 None。"""
+        try:
+            length = int(self.headers.get('Content-Length', 0))
+        except ValueError:
+            return None
+        if length < 0 or length > max_bytes:
+            return None
+        if length == 0:
+            return {}
+        raw = self.rfile.read(length)
+        try:
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else None
+        except json.JSONDecodeError:
+            return None
+
+    def do_OPTIONS(self):
+        # 同源页面不需要 CORS；跨源预检一律不放行
+        if not self._host_origin_ok():
+            self._send_json({'error': 'forbidden origin/host'}, 403)
+            return
+        self.send_response(204)
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        query = urllib.parse.parse_qs(parsed.query)
+
+        if path in ('/', '/index.html'):
+            if not self._guard(require_token=False):
+                return
+            if os.path.exists(HTML_FILE):
+                with open(HTML_FILE, 'r', encoding='utf-8') as f:
+                    html = f.read()
+                # 注入本次启动的令牌，页面调用 /api/* 时携带
+                inject = f'<script>window.__JDIT_TOKEN__="{API_TOKEN}";</script>'
+                if '__JDIT_TOKEN__' in html and 'window.__JDIT_TOKEN__' not in html:
+                    html = html.replace('__JDIT_TOKEN__', API_TOKEN)
+                elif '</head>' in html:
+                    html = html.replace('</head>', inject + '</head>', 1)
+                else:
+                    html = inject + html
+                self._send_html(html)
+            else:
+                self._send_html('<h1>找不到 J-DIT_Workbench.html</h1>', 404)
+
+        elif path.startswith('/libs/'):
+            if not self._guard(require_token=False):
+                return
+            name = os.path.basename(path)
+            if name not in _LIB_WHITELIST:
+                self._send_json({'error': 'not found'}, 404)
+                return
+            lib_path = os.path.join(LIBS_DIR, name)
+            if not os.path.isfile(lib_path):
+                self._send_json({'error': f'本地库缺失: {name}（请确认 libs 文件夹完整）'}, 404)
+                return
+            with open(lib_path, 'rb') as f:
+                body = f.read()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/javascript; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'public, max-age=86400')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.end_headers()
+            self.wfile.write(body)
+
+        elif path == '/ping':
+            if not self._guard(require_token=False):
+                return
+            self._send_json({
+                'status': 'ok',
+                'app': 'j-dit-workbench',
+                'hash_algorithm': _HASH_NAME,
+                'xxhash_available': _HAS_XXHASH,
+                'version': VERSION,
+            })
+
+        elif path == '/api/compare/status':
+            if not self._guard():
+                return
+            status = _compare_job.status((query.get('job_id') or [''])[0])
+            if status is None:
+                self._send_json({'error': '任务不存在或已过期'}, 404)
+            else:
+                self._send_json(status)
+
+        elif path == '/api/compare/result':
+            if not self._guard():
+                return
+            job_id = (query.get('job_id') or [''])[0]
+            with _compare_job._lock:
+                if job_id != _compare_job.job_id:
+                    self._send_json({'error': '任务不存在或已过期'}, 404)
+                elif _compare_job.error:
+                    self._send_json({'error': _compare_job.error}, 409)
+                elif _compare_job.result is None:
+                    self._send_json({'error': '校验尚未完成'}, 409)
+                else:
+                    self._send_json(_compare_job.result)
+
+        elif path == '/api/backup/latest':
+            if not self._guard():
+                return
+            latest = os.path.join(BACKUP_DIR, 'latest.json')
+            if not os.path.isfile(latest):
+                self._send_json({'exists': False})
+                return
+            try:
+                with open(latest, 'r', encoding='utf-8') as f:
+                    payload = json.load(f)
+                self._send_json({'exists': True, 'saved_at': payload.get('saved_at'),
+                                 'data': payload.get('data', {})})
+            except Exception as e:
+                self._send_json({'error': f'备份读取失败: {e}'}, 500)
+
+        elif path == '/api/hash/status':
+            if not self._guard():
+                return
+            self._send_json(_hash_job.status())
+
+        elif path == '/api/hash/results':
+            if not self._guard():
+                return
+            with _hash_job._lock:
+                self._send_json({'results': _hash_job.results})
+
+        else:
+            self._send_json({'error': 'not found'}, 404)
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        if not path.startswith('/api/'):
+            self._send_json({'error': 'not found'}, 404)
+            return
+        if not self._guard():
+            return
+        body = self._read_body(_MAX_BACKUP_BYTES if path == '/api/backup'
+                               else _MAX_BODY_BYTES)
+        if body is None:
+            self._send_json({'error': '请求体无效或过大'}, 400)
+            return
+
+        if path == '/api/select_folder':
+            folder = select_folder()
+            if folder:
+                self._send_json({'path': folder, 'name': os.path.basename(folder)})
+            else:
+                self._send_json({'error': '未选择文件夹'}, 400)
+
+        elif path == '/api/scan':
+            folder = body.get('path')
+            if not folder or not os.path.isdir(folder):
+                self._send_json({'error': f'无效路径: {folder}'}, 400)
+                return
+            result = scan_folder(folder)
+            self._send_json({
+                'root': result['root'],
+                'total_count': result['total_count'],
+                'total_size': result['total_size'],
+                'scan_time': result['scan_time'],
+                'total_size_formatted': format_size(result['total_size']),
+                'scan_time_formatted': format_duration(result['scan_time']),
+                'scan_errors': result['errors'],
+                'scan_error_count': result['error_count'],
+            })
+
+        elif path == '/api/scan_full':
+            folder = body.get('path')
+            if not folder or not os.path.isdir(folder):
+                self._send_json({'error': f'无效路径: {folder}'}, 400)
+                return
+            self._send_json(scan_folder(folder))
+
+        elif path == '/api/compare':
+            src_path = body.get('source')
+            tgt_paths = body.get('targets', [])
+            mode = body.get('verify_mode') or ('mhl' if body.get('use_mhl') else 'size')
+            if not src_path or not os.path.isdir(src_path):
+                self._send_json({'error': f'无效的 source 路径: {src_path}'}, 400)
+                return
+            if not isinstance(tgt_paths, list) or not tgt_paths:
+                self._send_json({'error': '缺少 targets'}, 400)
+                return
+            if body.get('async'):
+                job_id = _compare_job.start(src_path, tgt_paths, mode)
+                if job_id is None:
+                    self._send_json({'error': '已有校验任务在运行'}, 409)
+                else:
+                    self._send_json({'status': 'started', 'job_id': job_id}, 202)
+            else:
+                try:
+                    self._send_json(perform_compare(src_path, tgt_paths, mode))
+                except Exception as e:
+                    self._send_json({'error': f'校验失败: {e}'}, 500)
+
+        elif path == '/api/compare/cancel':
+            with _compare_job._lock:
+                if body.get('job_id') == _compare_job.job_id:
+                    _compare_job.cancel = True
+            self._send_json({'status': 'cancelled'})
+
+        elif path == '/api/hash/start':
+            root_path = body.get('root_path')
+            file_list = body.get('file_list', [])
+            if not root_path or not os.path.isdir(root_path) or not file_list:
+                self._send_json({'error': '缺少参数或 root_path 无效'}, 400)
+                return
+            if _hash_job.active:
+                self._send_json({'error': '已有哈希任务在运行'}, 409)
+                return
+            t = threading.Thread(target=run_hash_job,
+                                 args=(root_path, file_list), daemon=True)
+            t.start()
+            self._send_json({'status': 'started', 'total': len(file_list)})
+
+        elif path == '/api/hash/cancel':
+            _hash_job.cancel = True
+            self._send_json({'status': 'cancelled'})
+
+        elif path == '/api/backup':
+            data = body.get('data')
+            if not isinstance(data, dict) or not data:
+                self._send_json({'error': '备份数据为空或格式无效'}, 400)
+                return
+            # 只接受本应用的 localStorage 键，防止任意文件写入滥用
+            clean = {k: v for k, v in data.items()
+                     if isinstance(k, str) and isinstance(v, str)
+                     and (k.startswith('scriptmerge_') or k.startswith('sm_'))}
+            if not clean:
+                self._send_json({'error': '没有可备份的数据键'}, 400)
+                return
+            try:
+                os.makedirs(BACKUP_DIR, exist_ok=True)
+                saved_at = time.strftime('%Y-%m-%d %H:%M:%S')
+                payload = {'saved_at': saved_at, 'version': VERSION, 'data': clean}
+                stamp = time.strftime('%Y%m%d-%H%M%S')
+                for name in (f'backup-{stamp}.json', 'latest.json'):
+                    tmp_path = os.path.join(BACKUP_DIR, name + '.tmp')
+                    with open(tmp_path, 'w', encoding='utf-8') as f:
+                        json.dump(payload, f, ensure_ascii=False)
+                    os.replace(tmp_path, os.path.join(BACKUP_DIR, name))
+                # 只保留最近 20 份历史备份
+                history = sorted(f for f in os.listdir(BACKUP_DIR)
+                                 if f.startswith('backup-') and f.endswith('.json'))
+                for old in history[:-20]:
+                    try:
+                        os.remove(os.path.join(BACKUP_DIR, old))
+                    except OSError:
+                        pass
+                self._send_json({'status': 'saved', 'saved_at': saved_at,
+                                 'keys': len(clean), 'dir': BACKUP_DIR})
+            except Exception as e:
+                self._send_json({'error': f'备份失败: {e}'}, 500)
+
+        elif path == '/api/mhl/create':
+            folder = body.get('path')
+            if not folder or not os.path.isdir(folder):
+                self._send_json({'error': f'无效路径: {folder}'}, 400)
+                return
+            try:
+                self._send_json(create_mhl_history(
+                    folder, algo=body.get('algo'),
+                    process=body.get('process') or 'in-place'))
+            except Exception as e:
+                self._send_json({'error': f'生成 MHL 失败: {e}'}, 400)
+
+        elif path == '/api/mhl/parse':
+            mhl_path = body.get('path')
+            if not mhl_path or not os.path.isfile(mhl_path):
+                self._send_json({'error': '无效 MHL 文件路径'}, 400)
+                return
+            self._send_json(parse_mhl(mhl_path))
+
+        else:
+            self._send_json({'error': 'not found'}, 404)
+
+
+def main():
+    print(f"[J-DIT Workbench] 哈希引擎: {_HASH_NAME}")
+    print(f"[J-DIT Workbench] HTML 文件: {HTML_FILE}")
+    print(f"[J-DIT Workbench] 启动 HTTP服务 @ http://localhost:{PORT}")
+    
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), VerifyHandler)
+    server.daemon_threads = True
+    
+    # 自动打开浏览器（原生壳启动时设 J_DIT_NO_BROWSER=1，由壳负责打开，
+    # 避免壳和后端各开一个标签；直接跑 .command/终端时保持自动打开）
+    if os.environ.get("J_DIT_NO_BROWSER") != "1":
+        try:
+            subprocess.Popen(["open", f"http://localhost:{PORT}/"], start_new_session=True)
+            print(f"[J-DIT Workbench] 已打开浏览器")
+        except Exception:
+            pass
+    
+    print(f"[J-DIT Workbench] 服务运行中，按 Ctrl+C 停止")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n[J-DIT Workbench] 服务已停止")
+        server.shutdown()
+
+
+if __name__ == "__main__":
+    main()

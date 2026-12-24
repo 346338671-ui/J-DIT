@@ -1,0 +1,4 @@
+Scene,Shot,Take,Filename,OK/NG,Comment,Notes
+1,1,1,A001C001,OK,开场,备注一
+1,1,2,A001C002,NG,重来,
+1,2,1,A001C003,OK,特写,

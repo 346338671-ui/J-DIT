@@ -1,0 +1,130 @@
+# -*- coding: utf-8 -*-
+"""ASC MHL v2.0 生成/解析/校验测试。
+
+运行：python3 -m unittest tests.test_mhl -v（项目根目录）
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+JDIT = os.path.join(ROOT, "jdit")
+sys.path.insert(0, os.path.join(ROOT, "cli"))
+import jdit  # noqa: E402
+
+
+class MhlTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="jdit-mhl-test-")
+        self.media = os.path.join(self.tmp, "素材 A001")
+        os.makedirs(os.path.join(self.media, "sub"))
+        with open(os.path.join(self.media, "a&b.mov"), "wb") as f:
+            f.write(b"hello")
+        with open(os.path.join(self.media, "sub", "c.mov"), "wb") as f:
+            f.write(b"world!")
+        with open(os.path.join(self.media, ".DS_Store"), "wb") as f:
+            f.write(b"junk")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_json(self, *args):
+        proc = subprocess.run([JDIT] + list(args) + ["--json"],
+                              capture_output=True, text=True, cwd=ROOT, timeout=60)
+        return proc, json.loads(proc.stdout)
+
+    def test_create_history_and_check(self):
+        proc, data = self.run_json("verify", "mhl", "create", self.media,
+                                   "--algo", "md5")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        r = data["result"]
+        self.assertEqual(r["generation"], 1)
+        self.assertEqual(r["files"], 2)  # .DS_Store 被忽略
+        self.assertTrue(os.path.basename(r["manifest"]).startswith("0001_"))
+        self.assertTrue(os.path.isfile(r["chain"]))
+
+        root_el = ET.parse(r["manifest"]).getroot()
+        self.assertEqual(root_el.tag, "{urn:ASC:MHL:v2.0}hashlist")
+        self.assertEqual(root_el.get("version"), "2.0")
+        entries = jdit.parse_mhl(r["manifest"])
+        by_file = {e["file"]: e for e in entries}
+        self.assertEqual(by_file["a&b.mov"]["size"], 5)
+        self.assertEqual(by_file["a&b.mov"]["hashes"]["md5"],
+                         hashlib.md5(b"hello").hexdigest())
+        self.assertEqual(by_file["a&b.mov"]["actions"]["md5"], "original")
+
+        proc, data = self.run_json("verify", "mhl", "check",
+                                   "--mhl", r["manifest"], "--dir", self.media)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(data["result"]["pass"])
+
+        # 改一字节（同大小）→ 哈希不符
+        with open(os.path.join(self.media, "a&b.mov"), "wb") as f:
+            f.write(b"hellx")
+        proc, data = self.run_json("verify", "mhl", "check",
+                                   "--mhl", r["manifest"], "--dir", self.media)
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(data["result"]["hashDiff"], ["a&b.mov"])
+
+        # 多出文件 → 不通过
+        with open(os.path.join(self.media, "a&b.mov"), "wb") as f:
+            f.write(b"hello")
+        with open(os.path.join(self.media, "extra.mov"), "wb") as f:
+            f.write(b"new")
+        proc, data = self.run_json("verify", "mhl", "check",
+                                   "--mhl", r["manifest"], "--dir", self.media)
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(data["result"]["extra"], ["extra.mov"])
+
+    def test_second_generation_actions_and_chain(self):
+        jdit.create_mhl(self.media, algo="md5")
+        with open(os.path.join(self.media, "extra.mov"), "wb") as f:
+            f.write(b"new")
+        r = jdit.create_mhl(self.media, algo="sha1")
+        self.assertEqual(r["generation"], 2)
+        self.assertEqual(r["actions"], {"verified": 2, "original": 1})
+        chain = jdit._mhl_chain_entries(r["chain"])
+        self.assertEqual([e["sequencenr"] for e in chain], [1, 2])
+        for e in chain:
+            manifest = os.path.join(self.media, "ascmhl", e["path"])
+            self.assertEqual(e["c4"], jdit.mhl_hash_file(manifest, "c4"))
+            self.assertEqual(len(e["c4"]), 90)
+
+    def test_c4_known_vector(self):
+        self.assertEqual(
+            jdit._c4_of_digest(hashlib.sha512(b"").digest()),
+            "c459dsjfscH38cYeXXYogktxf4Cd9ibshE3BHUo6a58hBXmRQdZrAkZzsWcbWtDg5oQstpDuni4Hirj75GEmTc1sFT")
+
+    def test_standalone_out_and_empty_dir(self):
+        out = os.path.join(self.tmp, "list.mhl")
+        r = jdit.create_mhl(self.media, algo="c4", out=out)
+        self.assertIsNone(r["generation"])
+        entries = jdit.parse_mhl(out)
+        self.assertTrue(all(len(e["hashes"]["c4"]) == 90 for e in entries))
+        empty = os.path.join(self.tmp, "empty")
+        os.makedirs(empty)
+        with self.assertRaises(jdit.CliError):
+            jdit.create_mhl(empty, algo="md5")
+
+    def test_path_traversal_rejected_in_check(self):
+        evil = os.path.join(self.tmp, "evil.mhl")
+        with open(evil, "w", encoding="utf-8") as f:
+            f.write('<?xml version="1.0"?><hashlist version="2.0" '
+                    'xmlns="urn:ASC:MHL:v2.0"><hashes><hash>'
+                    '<path size="1">../secret.txt</path>'
+                    '<md5 action="original">%s</md5></hash></hashes></hashlist>'
+                    % hashlib.md5(b"x").hexdigest())
+        proc, data = self.run_json("verify", "mhl", "check",
+                                   "--mhl", evil, "--dir", self.media)
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(data["result"]["invalid"], ["../secret.txt"])
+
+
+if __name__ == "__main__":
+    unittest.main()

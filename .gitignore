@@ -1,0 +1,19 @@
+# 备份与本地文件
+备份/
+*.bak
+*.bak-*
+.DS_Store
+
+# 真实剧组样本永不入库（只用合成样本测试）
+tests/fixtures/real-*/
+
+# 构建产物
+__pycache__/
+*.pyc
+build/
+dist/
+*.app/
+*.dmg
+
+# 本地状态
+.jdit-state/
