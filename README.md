@@ -15,7 +15,9 @@
 - **文件数据校验**：源/目标目录逐文件比对（大小、哈希），差异标红；生成与核对 ASC MHL v2.0 清单（`ascmhl/` 历史链）。
 - **Analyzer**：静帧曝光、色偏分析与判定。
 - **批量重命名**（`J-DIT重命名/`）：先出计划、确认后两阶段执行，可撤销。
-- **CLI + MCP**：50 条命令（`./jdit capabilities` 看全部），每条支持 `--json`；MCP server 供 AI agent 调用同一套引擎。
+- **CLI + MCP**：51 条命令（`./jdit capabilities` 看全部），每条支持 `--json`；MCP server 供 AI agent 调用同一套引擎。
+- **摄影机参数异常检查**：同一场次+同一机位内比 ISO/色温/TStop/焦段，突变的列清单（Workbench「参数检查」弹窗或 `./jdit sheets check-params`），只列不改。
+- **Silverstack 接线**（`lua/`）：Silverstack Lab/XT 9.2+ 任务完成后 Lua 自动归档 CSV 进日期包、更新检索表、有两张单自动合并；拷卡校验仍人工，不碰擦卡。
 - **更新日志**：Workbench「数据」菜单或 `./jdit changelog` 随时看最新版改了什么。
 
 ## 怎么装、怎么跑
@@ -69,7 +71,7 @@ python3 workbench/verify_server.py   # 本地服务，浏览器打开 http://127
 | `engine/` | 共享引擎 + MCP server |
 | `analyzer/` | 静帧分析 |
 | `J-DIT重命名/` | 批量重命名工具 |
-| `lua/` | DaVinci Resolve 脚本 |
+| `lua/` | Silverstack onFinish 接线 + DaVinci Resolve 脚本 |
 | `tests/` | 测试（合成样本，真实剧组数据不入库） |
 
 ## 第三方库

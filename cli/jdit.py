@@ -300,6 +300,14 @@ COMMANDS = [
      "risk": "只读",
      "params": [_p("--merged", True, "sheets merge 输出的合并 CSV"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["rows", "stats", "unmatched", "missing_fields", "duplicates", "id_conflicts"]},
+    {"name": "sheets check-params", "usage": "jdit sheets check-params --merged <合并.csv> [--out <异常清单.csv>] [--iso-stops 2] [--wb-k 800] [--tstop-stops 2] [--focal-ratio 2] [--force] [--json]",
+     "description": "摄影机参数异常检查：同一场次+同一机位内比 ISO/色温/TStop/焦段/快门，组内中位数为基准，阈值先宽后严（ISO差≥2档、色温差>800K、光圈差≥2档、焦段差≥2倍，可调）；缺参数不报、组内有效值<3不报，合并数据无快门字段时明确跳过；只列清单不改数据，有异常退出码 1",
+     "risk": "只读（--out 时写新文件）",
+     "params": [_p("--merged", True, "sheets merge 输出的合并 CSV"), _p("--out", False, "异常清单 CSV 输出"),
+                _p("--iso-stops", False, "ISO 阈值（档，默认 2）"), _p("--wb-k", False, "色温阈值（K，默认 800）"),
+                _p("--tstop-stops", False, "光圈阈值（档，默认 2）"), _p("--focal-ratio", False, "焦段倍数阈值（默认 2）"),
+                _p("--force", False, "允许覆盖 --out", "flag"), _p("--json", False, "JSON 输出", "flag")],
+     "output": ["rows", "groups", "checkedGroups", "thresholds", "skippedFields", "anomalies", "out"]},
     {"name": "sheets export ok-list",
      "usage": "jdit sheets export ok-list (--csv <Silverstack.csv>... | --merged <合并.csv>) --out <OK清单.csv> [--force] [--json]",
      "description": "导出 OK 清单（成绩 token 含 OK/KP/KEEP 即进，KEEP/OK、NG/OK 等组合也进，复用 Workbench exportOkList 口径）；无符合条目明确报错退出 3",
@@ -1095,6 +1103,48 @@ def cmd_sheets_check(args, json_mode):
                 label, it["line"], it["status"], it["scene"], it["shot"], it["take"], it["filename"])
     return emit("sheets check", 1 if problems else 0, json_mode, result=result,
                 error="复查发现 %d 处问题，清单见 result" % problems if problems else None, human=human)
+
+
+def cmd_sheets_check_params(args, json_mode):
+    opts, flags, pos = parse_opts(args, {"--merged", "--out", "--iso-stops", "--wb-k",
+                                         "--tstop-stops", "--focal-ratio"}, {"--force"})
+    if pos:
+        raise CliError("多余参数：%s" % " ".join(pos), 2)
+    require_opts(opts, ["--merged"])
+    merged = require_file(opts["--merged"], "合并 CSV")
+    thresholds = {}
+    for opt, key in (("--iso-stops", "isoStops"), ("--wb-k", "wbK"),
+                     ("--tstop-stops", "tStopStops"), ("--focal-ratio", "focalRatio")):
+        if opt in opts:
+            try:
+                thresholds[key] = float(opts[opt])
+            except ValueError:
+                raise CliError("%s 要数字：%s" % (opt, opts[opt]), 2)
+            if thresholds[key] <= 0:
+                raise CliError("%s 必须大于 0：%s" % (opt, opts[opt]), 2)
+    r = call_bridge("check-params", {"merged": merged, "thresholds": thresholds or None})
+    anomalies = r.get("anomalies") or []
+    out = None
+    if opts.get("--out"):
+        out = prepare_out(opts["--out"], "--force" in flags)
+        cols = ["jd_id", "clip", "filename", "scene", "shot", "take", "camera",
+                "field", "label", "value", "baseline", "desc"]
+        with open(out, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(anomalies)
+    result = dict(r, merged=merged, out=out)
+    human = "参数检查：%d 条带参数记录、%d 个场次+机位组，异常 %d 处。" % (
+        r.get("rows", 0), r.get("groups", 0), len(anomalies))
+    for sk in r.get("skippedFields") or []:
+        human += "\n  跳过 %s：%s" % (sk["label"], sk["reason"])
+    for a in anomalies:
+        human += "\n  %s（%s）" % (a["desc"], a["filename"] or a["clip"])
+    if out:
+        human += "\n异常清单已导出：%s" % out
+    return emit("sheets check-params", 1 if anomalies else 0, json_mode, result=result,
+                error="查到 %d 处参数突变，清单见 result" % len(anomalies) if anomalies else None,
+                human=human)
 
 
 def cmd_sheets_export_ok_list(args, json_mode):
@@ -3005,7 +3055,7 @@ USAGE = """J-DIT CLI %s（P2）
 用法：jdit <命令> [参数] [--json]
 命令：doctor / capabilities / schema <命令> / changelog [--latest] / skill export / mcp serve
       project init|open|status|list|show / day create|list|show / jobs list|status|cancel
-      sheets inspect / map save|list|show / merge / check / export silverstack|ok-list|drylab
+      sheets inspect / map save|list|show / merge / check / check-params / export silverstack|ok-list|drylab
       material build / append / search / stats / export
       verify compare / scan / hash / mhl create|parse|check / report
       analyze profiles / image / batch / resolve-current
@@ -3043,6 +3093,8 @@ def _main_inner(argv):
             return cmd_sheets_map_list(args[3:], json_mode)
         if args[:3] == ["sheets", "map", "show"]:
             return cmd_sheets_map_show(args[3:], json_mode)
+        if args[:2] == ["sheets", "check-params"]:
+            return cmd_sheets_check_params(args[2:], json_mode)
         if args[:2] == ["sheets", "check"]:
             return cmd_sheets_check(args[2:], json_mode)
         if args[:3] == ["sheets", "export", "ok-list"]:

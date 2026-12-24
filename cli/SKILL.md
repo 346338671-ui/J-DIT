@@ -1,7 +1,7 @@
 # J-DIT CLI — Agent 技能说明
 
 <!-- 本文件由 `jdit skill export` 从 cli/jdit.py 的 COMMANDS 注册表自动生成，勿手改；
-     改命令先改注册表，再重新生成。版本 0.3.0（P2），共 50 条命令。 -->
+     改命令先改注册表，再重新生成。版本 0.3.0（P2），共 51 条命令。 -->
 
 供任何 AI agent（缪斯 / Claude Code / Codex / Trae / Qoder 等）调用 J-DIT 工具时读取。
 命令注册表以 `jdit capabilities --json` 为准，本文件与注册表保持一致；
@@ -211,6 +211,14 @@
 - 用法：`jdit sheets check --merged <合并.csv> [--json]`
 - 参数：`--merged`（必填） sheets merge 输出的合并 CSV；`--json` JSON 输出
 - 输出：`rows`, `stats`, `unmatched`, `missing_fields`, `duplicates`, `id_conflicts`
+
+### `jdit sheets check-params` [只读（--out 时写新文件）]
+
+摄影机参数异常检查：同一场次+同一机位内比 ISO/色温/TStop/焦段/快门，组内中位数为基准，阈值先宽后严（ISO差≥2档、色温差>800K、光圈差≥2档、焦段差≥2倍，可调）；缺参数不报、组内有效值<3不报，合并数据无快门字段时明确跳过；只列清单不改数据，有异常退出码 1
+
+- 用法：`jdit sheets check-params --merged <合并.csv> [--out <异常清单.csv>] [--iso-stops 2] [--wb-k 800] [--tstop-stops 2] [--focal-ratio 2] [--force] [--json]`
+- 参数：`--merged`（必填） sheets merge 输出的合并 CSV；`--out` 异常清单 CSV 输出；`--iso-stops` ISO 阈值（档，默认 2）；`--wb-k` 色温阈值（K，默认 800）；`--tstop-stops` 光圈阈值（档，默认 2）；`--focal-ratio` 焦段倍数阈值（默认 2）；`--force` 允许覆盖 --out；`--json` JSON 输出
+- 输出：`rows`, `groups`, `checkedGroups`, `thresholds`, `skippedFields`, `anomalies`, `out`
 
 ### `jdit sheets export ok-list` [写新文件]
 

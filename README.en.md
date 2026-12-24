@@ -15,7 +15,9 @@ Built by Jamie, who has worked in film for about 20 years and now works as a DIT
 - **Copy verification**: compare source and destination folders file by file (size and hash), flag differences in red; create and check ASC MHL v2.0 manifests (with the `ascmhl/` history chain).
 - **Analyzer**: still-frame exposure and color-cast analysis with pass/fail judgement.
 - **Batch rename** (`J-DIT重命名/`): plan first, confirm, then execute in two phases; undoable.
-- **CLI + MCP**: 50 commands (`./jdit capabilities` lists them all), every command supports `--json`; the MCP server lets AI agents call the same engine.
+- **CLI + MCP**: 51 commands (`./jdit capabilities` lists them all), every command supports `--json`; the MCP server lets AI agents call the same engine.
+- **Camera parameter check**: within the same scene and camera position, flag sudden jumps in ISO / white balance / T-stop / focal length (Workbench "Params" dialog or `./jdit sheets check-params`); lists only, never edits data.
+- **Silverstack hook** (`lua/`): after a Silverstack Lab/XT 9.2+ job finishes, a Lua post-step archives the exported CSV into the day package, updates the material index and auto-merges when both reports are present. Copying and verification stay manual; it never touches card formatting.
 - **Changelog**: see what changed in the latest version from the Workbench "Data" menu or `./jdit changelog`.
 
 ## Status and honest limits
@@ -76,7 +78,7 @@ The first public release omits two binary files: the rename tool icon `J-DIT重�
 | `engine/` | Shared engine + MCP server |
 | `analyzer/` | Still-frame analysis |
 | `J-DIT重命名/` | Batch rename tool |
-| `lua/` | DaVinci Resolve scripts |
+| `lua/` | Silverstack onFinish hook + DaVinci Resolve scripts |
 | `tests/` | Tests (synthetic data only; real production data never enters this repo) |
 
 ## Third-party libraries

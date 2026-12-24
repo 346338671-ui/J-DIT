@@ -42,6 +42,7 @@ node 需自行安装（官网或 Homebrew `brew install node`），装好后先�
 | `jdit sheets inspect <文件> [--type script\|camera] [--map-preset <名>]` | 探查场记/摄影单：表头、识别/未识别列、解析条数 | 只读 |
 | `jdit sheets map save/list/show` | 手动列映射预设（存状态目录 `presets/`，merge/export/inspect 用 `--map-preset <名>` 引用） | 写状态/只读 |
 | `jdit sheets check --merged <合并.csv>` | 复查合并结果：未匹配、缺场镜条、重复、JD-ID 冲突清单 | 只读 |
+| `jdit sheets check-params --merged <合并.csv> [--out <异常清单.csv>]` | 参数异常检查：同场次+机位内 ISO/色温/TStop/焦段突变清单（阈值可调） | 只读 |
 | `jdit sheets export ok-list (--csv <Silverstack.csv>... \| --merged <合并.csv>) --out <OK清单.csv>` | OK 清单（成绩含 OK/KP/KEEP 即进，含组合；Workbench exportOkList 口径） | 写新文件 |
 | `jdit sheets export drylab --merged <合并.csv> --out <Drylab.csv>` | Drylab Set Report CSV | 写新文件 |
 | `jdit material append --day YYYY-MM-DD --csv <CSV>... [--out <累积表.xlsx>]` | 当日素材累积进状态库（按 JD-ID 去重：同 ID 内容变了更新、没变计重复，冲突进清单） | 写状态库 |

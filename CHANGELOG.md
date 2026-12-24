@@ -7,6 +7,9 @@
 
 ### 新增
 
+- 摄影机参数异常检查：同一场次+同一机位内比 ISO/色温/TStop/焦段（合并数据有快门字段时也查，没有明确跳过），组内中位数为基准，阈值先宽后严（ISO 差≥2 档、色温差>800K、光圈差≥2 档、焦段差≥2 倍），只列清单不改数据。Workbench 工具栏「参数检查」弹窗可看可导出 CSV；CLI `./jdit sheets check-params --merged <合并.csv>`（第 51 条命令，阈值可调，有异常退出码 1）。合并 CSV 新增 colorTemperature/zoom 两列，色温和焦段不再丢。
+
+- Silverstack Lab/XT Lua onFinish 接线（`lua/silverstack_jdit_onfinish.lua` + `lua/jdit_onfinish.py`，安装见 `lua/Silverstack安装说明.md`）：Silverstack 9.2+ 拷卡/备份任务成功结束后自动把导出 CSV 复制归档进项目日期包、更新累积素材检索表，日期包里有场记单+摄影单时自动合并；每次运行在项目 `exports/` 留报告。拷卡与校验仍人工，脚本不删不移不改原始素材与源 CSV，不碰擦卡；任务失败、找不到 CSV、配置没填都明确报错。
 - 素材稳定内部 ID（JD-ID）：每条素材按「拍摄日+卷号+Clip」生成不变的内部编号（`JD1-` 开头），合并结果 CSV 与 OK 清单末尾新增 JD-ID 列，合并表里也能看到这一列；素材检索表成品格式与 Silverstack 导入 CSV 不加列，格式不变。
 - 更新日志：Workbench「数据」菜单里新增「更新日志」，点开最新版在最上、可滚动看历史；终端 `./jdit changelog` 看全部、`./jdit changelog --latest` 只看最新版。内容以仓库根目录 `CHANGELOG.md` 为单一事实源，界面内嵌由脚本生成，离线打开单文件也能看。
 

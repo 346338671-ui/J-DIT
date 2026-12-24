@@ -33,6 +33,7 @@ async function main() {
     else if (op === 'inspect') result = engine.inspectSheet(a.file, a.type || undefined, a.colMap || undefined);
     else if (op === 'ok-list-csv') result = await engine.exportOkListFromCsv(a.csv, a.out);
     else if (op === 'ok-list-merged') result = engine.exportOkListFromMerged(a.merged, a.out);
+    else if (op === 'check-params') result = engine.checkParamsFromMerged(a.merged, a.thresholds || undefined);
     else if (op === 'drylab') result = engine.exportDrylabFromMerged(a.merged, a.out, a.includeScript, a.includeCamera);
     else if (op === 'material-rows') result = await engine.materialRows(a.csv);
     else if (op === 'material-export-rows') result = engine.materialExportRows(a.rows, a.out);

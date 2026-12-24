@@ -9,7 +9,7 @@ function loadEngine() {
   const html = fs.readFileSync(HTML, 'utf8');
   const scripts = [...html.matchAll(/<script(?![^>]*src)[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
   const doc = { getElementById: () => ({ style: {}, classList: { add() {}, remove() {} }, addEventListener() {}, appendChild() {}, querySelectorAll: () => [] }), querySelectorAll: () => [], addEventListener() {}, createElement: () => ({ style: {}, classList: { add() {}, remove() {} }, appendChild() {}, click() {}, remove() {} }), body: { appendChild() {} } };
-  const code = scripts.join('\n') + '\n;module.exports={parseScriptCSV,parseCameraCSV,parseScriptReportFormat,mergeRecords,miState,parseMaterialCSV,aggregateMiRows,rebuildMiColumnDefs,exportMaterialIndexXLSXFrom,exportOkList,exportDrylabCSV,findHeaderRowIndex,findFieldIndex,inferEmptyColumnNames,jdAssetId,ensureRecordAssetId,detectAssetIdConflicts,normalizeShootingDate,clipFromAssetName,backfillAssetIds,normalizeClip,setRecords:(s,c)=>{scriptRecords=s;cameraRecords=c;},setDownloadCapture:(f)=>{window.__downloadCapture=f;}};';
+  const code = scripts.join('\n') + '\n;module.exports={parseScriptCSV,parseCameraCSV,parseScriptReportFormat,mergeRecords,miState,parseMaterialCSV,aggregateMiRows,rebuildMiColumnDefs,exportMaterialIndexXLSXFrom,exportOkList,exportDrylabCSV,findHeaderRowIndex,findFieldIndex,inferEmptyColumnNames,jdAssetId,ensureRecordAssetId,detectAssetIdConflicts,checkCameraParams,normalizeShootingDate,clipFromAssetName,backfillAssetIds,normalizeClip,setRecords:(s,c)=>{scriptRecords=s;cameraRecords=c;},setDownloadCapture:(f)=>{window.__downloadCapture=f;}};';
   const fn = new Function('module','exports','window','document','localStorage','navigator','alert','confirm','XLSX','console', code);
   const mod = { exports: {} };
   try { fn(mod, mod.exports, { addEventListener() {} }, doc, { getItem: () => null, setItem() {}, removeItem() {} }, {}, () => {}, () => true, XLSX, { log() {}, warn() {}, error() {} }); }
@@ -26,9 +26,9 @@ function rowsOf(file) {
 }
 function requireRecords(records, file, label) { if (!records.length) throw new Error(label + '没有解析出任何记录：' + path.basename(file) + '（检查表头列名/列映射）'); return records; }
 function toCSV(records) {
-  const cols = ['status','scene','shot','take','filename','reel','clip','cameraLabel','okNg','comment','notes','lens','iso','tStop','fps','mismatchDesc','JD-ID'];
+  const cols = ['status','scene','shot','take','filename','reel','clip','cameraLabel','okNg','comment','notes','lens','iso','tStop','fps','colorTemperature','zoom','mismatchDesc','JD-ID'];
   const esc = v => { v = v === undefined || v === null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  const val = (r, c) => c === 'JD-ID' ? (r.jdId || '') : c === 'notes' ? (r.notes || r.scriptNotes || r.cameraNotes || '') : c === 'lens' ? (r.lens || r.lensType || '') : c === 'cameraLabel' ? (r.cameraLabel || r.cameraLetter || (r.filename || '')[0] || '') : r[c];
+  const val = (r, c) => c === 'JD-ID' ? (r.jdId || '') : c === 'notes' ? (r.notes || r.scriptNotes || r.cameraNotes || '') : c === 'lens' ? (r.lens || r.lensType || '') : c === 'zoom' ? (r.zoom || r.focalLength || '') : c === 'cameraLabel' ? (r.cameraLabel || r.cameraLetter || (r.filename || '')[0] || '') : r[c];
   return [cols.join(',')].concat(records.map(r => cols.map(c => esc(val(r, c))).join(','))).join('\n') + '\n';
 }
 function mergeFiles(scriptFile, cameraFile, outFile, colMaps, shootingDate) {
@@ -265,3 +265,18 @@ module.exports.materialExportRows = materialExportRows;
 module.exports.exportOkListFromCsv = exportOkListFromCsv;
 module.exports.exportOkListFromMerged = exportOkListFromMerged;
 module.exports.exportDrylabFromMerged = exportDrylabFromMerged;
+
+function checkParamsFromMerged(mergedFile, thresholds) {
+  const eng = loadEngine();
+  const merged = mergedRecordsFromCsv(mergedFile);
+  if (!merged.length) throw new Error('合并 CSV 没有数据行');
+  const records = merged.map(r => ({
+    jdId: r['JD-ID'] || r.jdId || '', clip: r.clip || '', filename: r.filename || '',
+    scene: r.scene || '', shot: r.shot || '', take: r.take || '', reel: r.reel || '',
+    cameraLetter: r.cameraLabel || r.cameraLetter || '',
+    iso: r.iso || '', tStop: r.tStop || '', colorTemperature: r.colorTemperature || '',
+    zoom: r.zoom || r.focalLength || '', shutter: r.shutter || r.shutterAngle || '',
+  }));
+  return eng.checkCameraParams(records, thresholds || undefined);
+}
+module.exports.checkParamsFromMerged = checkParamsFromMerged;

@@ -718,6 +718,7 @@
             <div class="toolbar-center" style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 18px; font-weight: 700; color: #333; letter-spacing: 1px; pointer-events: none;">J-DIT Workbench</div>
 
             <div class="toolbar-right">
+                <button class="btn btn-secondary" onclick="openParamCheck()" title="同一场次+机位内查 ISO/色温/光圈/焦段突变">参数检查 Params</button>
                 <button class="btn btn-secondary" onclick="toggleBatchEdit()">批量编辑 Batch</button>
                 <button class="btn" onclick="toggleDisplaySettings()">显示设置 Display</button>
             </div>
@@ -1176,6 +1177,17 @@
         </div>
     </div>
 
+    <div id="paramCheckOverlay" class="dialog-overlay hidden" onclick="hideParamCheck()">
+        <div class="dialog" style="width: min(640px, calc(100vw - 32px));" onclick="event.stopPropagation()" role="dialog" aria-modal="true" aria-label="摄影机参数异常检查">
+            <h3>参数异常检查 Param Check</h3>
+            <div id="paramCheckContent" style="overflow-y: auto; max-height: 62vh; font-size: 13px; line-height: 1.7; padding-right: 6px;"></div>
+            <div class="dialog-buttons">
+                <button class="btn btn-secondary" id="paramCheckExportBtn" onclick="exportParamCheckCSV()">导出 CSV</button>
+                <button class="btn btn-primary" onclick="hideParamCheck()">关闭 Close</button>
+            </div>
+        </div>
+    </div>
+
     <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
     
     <script>
@@ -1185,7 +1197,7 @@
 
         // 更新日志：内容以仓库根 CHANGELOG.md 为单一事实源，下行内嵌副本由
         // tools/sync-changelog.py 生成，勿手改；单文件离线打开也能看。
-        const JDIT_CHANGELOG_MD = /*__JDIT_CHANGELOG_START__*/ "# J-DIT 更新日志\n\n最新版在最上。未打包的改动记在「未发布」段，打包发布时改成版本号+日期。\n每版分「新增 / 变更 / 修复」三类，没有的类不写。\n\n## 未发布\n\n### 新增\n\n- 素材稳定内部 ID（JD-ID）：每条素材按「拍摄日+卷号+Clip」生成不变的内部编号（`JD1-` 开头），合并结果 CSV 与 OK 清单末尾新增 JD-ID 列，合并表里也能看到这一列；素材检索表成品格式与 Silverstack 导入 CSV 不加列，格式不变。\n- 更新日志：Workbench「数据」菜单里新增「更新日志」，点开最新版在最上、可滚动看历史；终端 `./jdit changelog` 看全部、`./jdit changelog --latest` 只看最新版。内容以仓库根目录 `CHANGELOG.md` 为单一事实源，界面内嵌由脚本生成，离线打开单文件也能看。\n\n### 变更\n\n- 合并结果行改用 JD-ID 作行标识，不再用每次合并都变的临时编号；已保存的 ID 优先，事后修正场/镜/条/卷号不重新生成。没有 Clip 的行给临时 ID 并标记，补齐 Clip 后自动升级。\n- 素材逐日累积改按 JD-ID 去重：同一条素材内容变了会更新原行（报告更新条数），没变算重复；旧数据首次打开自动补生成 ID 并存回，项目包/日期包/整库备份/自动备份都带 ID。\n- CLI `sheets merge` 新增 `--date`（拍摄日，是 JD-ID 身份的一部分）；`material search` 结果带 `jd_id` 且可按 JD-ID 搜索；合并、Silverstack 导出、素材累积、OK 清单、素材检索表构建的未匹配/异常清单都带 JD-ID。\n- 同一个 JD-ID 但 TC 或场/镜/条对不上时报「ID 冲突」进异常清单（界面差异列、CLI 退出码 1 并列清单），不静默合并，也不用序号后缀糊弄过去；冲突行在累积时不覆盖原行，等人工核对。\n" /*__JDIT_CHANGELOG_END__*/;
+        const JDIT_CHANGELOG_MD = /*__JDIT_CHANGELOG_START__*/ "# J-DIT 更新日志\n\n最新版在最上。未打包的改动记在「未发布」段，打包发布时改成版本号+日期。\n每版分「新增 / 变更 / 修复」三类，没有的类不写。\n\n## 未发布\n\n### 新增\n\n- 摄影机参数异常检查：同一场次+同一机位内比 ISO/色温/TStop/焦段（合并数据有快门字段时也查，没有明确跳过），组内中位数为基准，阈值先宽后严（ISO 差≥2 档、色温差>800K、光圈差≥2 档、焦段差≥2 倍），只列清单不改数据。Workbench 工具栏「参数检查」弹窗可看可导出 CSV；CLI `./jdit sheets check-params --merged <合并.csv>`（第 51 条命令，阈值可调，有异常退出码 1）。合并 CSV 新增 colorTemperature/zoom 两列，色温和焦段不再丢。\n\n- Silverstack Lab/XT Lua onFinish 接线（`lua/silverstack_jdit_onfinish.lua` + `lua/jdit_onfinish.py`，安装见 `lua/Silverstack安装说明.md`）：Silverstack 9.2+ 拷卡/备份任务成功结束后自动把导出 CSV 复制归档进项目日期包、更新累积素材检索表，日期包里有场记单+摄影单时自动合并；每次运行在项目 `exports/` 留报告。拷卡与校验仍人工，脚本不删不移不改原始素材与源 CSV，不碰擦卡；任务失败、找不到 CSV、配置没填都明确报错。\n- 素材稳定内部 ID（JD-ID）：每条素材按「拍摄日+卷号+Clip」生成不变的内部编号（`JD1-` 开头），合并结果 CSV 与 OK 清单末尾新增 JD-ID 列，合并表里也能看到这一列；素材检索表成品格式与 Silverstack 导入 CSV 不加列，格式不变。\n- 更新日志：Workbench「数据」菜单里新增「更新日志」，点开最新版在最上、可滚动看历史；终端 `./jdit changelog` 看全部、`./jdit changelog --latest` 只看最新版。内容以仓库根目录 `CHANGELOG.md` 为单一事实源，界面内嵌由脚本生成，离线打开单文件也能看。\n\n### 变更\n\n- 合并结果行改用 JD-ID 作行标识，不再用每次合并都变的临时编号；已保存的 ID 优先，事后修正场/镜/条/卷号不重新生成。没有 Clip 的行给临时 ID 并标记，补齐 Clip 后自动升级。\n- 素材逐日累积改按 JD-ID 去重：同一条素材内容变了会更新原行（报告更新条数），没变算重复；旧数据首次打开自动补生成 ID 并存回，项目包/日期包/整库备份/自动备份都带 ID。\n- CLI `sheets merge` 新增 `--date`（拍摄日，是 JD-ID 身份的一部分）；`material search` 结果带 `jd_id` 且可按 JD-ID 搜索；合并、Silverstack 导出、素材累积、OK 清单、素材检索表构建的未匹配/异常清单都带 JD-ID。\n- 同一个 JD-ID 但 TC 或场/镜/条对不上时报「ID 冲突」进异常清单（界面差异列、CLI 退出码 1 并列清单），不静默合并，也不用序号后缀糊弄过去；冲突行在累积时不覆盖原行，等人工核对。\n" /*__JDIT_CHANGELOG_END__*/;
         function renderChangelogHtml(md) {
             const inline = t => escapeHtml(t)
                 .replace(/`([^`]+)`/g, '<code>$1</code>')
@@ -3901,6 +3913,100 @@
             return finishMerged(merged);
         }
 
+
+        // ===== 摄影机参数异常检查（单一事实源：Workbench 界面与 CLI 共用）=====
+        // 口径（Jamie 2026-12-24 确认）：同一场次+同一机位内比，组内中位数为基准，
+        // 阈值先宽后严，只列清单不改数据。缺参数/解析不出不报；某字段在组内
+        // 有效值少于 3 条不报（单条/两条组无从判断谁突变）。合并数据没有快门字段时
+        // 快门明确跳过并在 skippedFields 里说明，不编造。
+        const PARAM_CHECK_DEFAULTS = { isoStops: 2, wbK: 800, tStopStops: 2, focalRatio: 2, shutterAngleDeg: 90, shutterRatio: 4 };
+        function parseParamNumber(v) {
+            if (v === null || v === undefined) return null;
+            const t = String(v).trim();
+            if (!t) return null;
+            const frac = t.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+            if (frac) { const d = parseFloat(frac[2]); return d ? parseFloat(frac[1]) / d : null; }
+            const m = t.replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+            if (!m) return null;
+            const n = parseFloat(m[0]);
+            return isFinite(n) && n > 0 ? n : null;
+        }
+        function checkCameraParams(records, opts) {
+            const th = Object.assign({}, PARAM_CHECK_DEFAULTS, opts || {});
+            const fields = [
+                { key: 'iso', label: 'ISO', get: r => r.iso, test: (v, b) => Math.abs(Math.log2(v / b)) >= th.isoStops,
+                  desc: (v, b) => 'ISO ' + v + '，同组基准 ' + b + '（差 ' + Math.abs(Math.log2(v / b)).toFixed(1) + ' 档）' },
+                { key: 'colorTemperature', label: '色温 WB', get: r => r.colorTemperature, test: (v, b) => Math.abs(v - b) > th.wbK,
+                  desc: (v, b) => '色温 ' + v + 'K，同组基准 ' + b + 'K（差 ' + Math.round(Math.abs(v - b)) + 'K）' },
+                { key: 'tStop', label: 'TStop 光圈', get: r => r.tStop, test: (v, b) => Math.abs(Math.log2(v / b)) >= th.tStopStops / 2,
+                  desc: (v, b) => 'T' + v + '，同组基准 T' + b + '（差 ' + (Math.abs(Math.log2(v / b)) * 2).toFixed(1) + ' 档）' },
+                { key: 'zoom', label: '焦段 Focal', get: r => (r.zoom !== undefined && r.zoom !== '' ? r.zoom : r.focalLength),
+                  test: (v, b) => Math.max(v / b, b / v) >= th.focalRatio,
+                  desc: (v, b) => '焦段 ' + v + 'mm，同组基准 ' + b + 'mm' },
+                { key: 'shutter', label: '快门 Shutter', get: r => (r.shutter !== undefined && r.shutter !== '' ? r.shutter : r.shutterAngle),
+                  test: (v, b) => (v > 10 && b > 10) ? Math.abs(v - b) >= th.shutterAngleDeg : Math.max(v / b, b / v) >= th.shutterRatio,
+                  desc: (v, b) => '快门 ' + v + '，同组基准 ' + b },
+            ];
+            const rows = (records || []).filter(r => r && (r.iso || r.colorTemperature || r.tStop || r.zoom || r.focalLength || r.shutter || r.shutterAngle));
+            const skippedFields = fields.filter(f => !rows.some(r => parseParamNumber(f.get(r)) !== null))
+                .map(f => ({ field: f.key, label: f.label, reason: '合并数据里没有这个字段或全为空，已跳过' }));
+            const groups = new Map();
+            rows.forEach(r => {
+                const cam = String(r.cameraLetter || r.cameraLabel || (r.filename || '')[0] || (r.reel || '')[0] || '').trim().toUpperCase();
+                const key = String(r.scene || '').trim() + '|' + cam;
+                if (!groups.has(key)) groups.set(key, { scene: String(r.scene || '').trim(), camera: cam, rows: [] });
+                groups.get(key).rows.push(r);
+            });
+            const anomalies = [];
+            let checkedGroups = 0;
+            groups.forEach(g => {
+                fields.forEach(f => {
+                    const vals = g.rows.map(r => ({ r, v: parseParamNumber(f.get(r)) })).filter(x => x.v !== null);
+                    if (vals.length < 3) return;
+                    checkedGroups++;
+                    const sorted = vals.map(x => x.v).slice().sort((a, b) => a - b);
+                    const mid = Math.floor(sorted.length / 2);
+                    const base = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+                    vals.forEach(x => {
+                        if (!f.test(x.v, base)) return;
+                        anomalies.push({
+                            jd_id: x.r.jdId || x.r['JD-ID'] || '', clip: x.r.clip || '', filename: x.r.filename || '',
+                            scene: x.r.scene || '', shot: x.r.shot || '', take: x.r.take || '', camera: g.camera,
+                            field: f.key, label: f.label, value: String(f.get(x.r)), baseline: base,
+                            desc: '场' + (x.r.scene || '?') + ' ' + (g.camera || '?') + '机 镜' + (x.r.shot || '?') + ' 条' + (x.r.take || '?') + '：' + f.desc(x.v, base),
+                        });
+                    });
+                });
+            });
+            return { rows: rows.length, groups: groups.size, checkedGroups, thresholds: th, skippedFields, anomalies };
+        }
+        let lastParamCheck = null;
+        function openParamCheck() {
+            if (!mergedRecords.length) { showToast('先导入场记单+摄影单合并，再查参数', 'warning'); return; }
+            lastParamCheck = checkCameraParams(mergedRecords);
+            const el = document.getElementById('paramCheckContent');
+            const esc = escapeHtml;
+            let html = '<p style="margin:0 0 8px;color:var(--ink-3)">同一场次+同一机位内比，组内中位数为基准。阈值：ISO 差≥2档、色温差&gt;800K、光圈差≥2档、焦段差≥2倍。只列清单，不改数据。</p>';
+            lastParamCheck.skippedFields.forEach(s => { html += '<p style="margin:0 0 8px;color:var(--ink-3)">' + esc(s.label) + '：' + esc(s.reason) + '。</p>'; });
+            if (!lastParamCheck.anomalies.length) html += '<p>没查到突变，共查 ' + lastParamCheck.rows + ' 条带参数记录。</p>';
+            else {
+                html += '<p>查到 ' + lastParamCheck.anomalies.length + ' 处突变（共 ' + lastParamCheck.rows + ' 条带参数记录）：</p><ul style="margin:0;padding-left:18px">';
+                lastParamCheck.anomalies.forEach(a => { html += '<li>' + esc(a.desc) + (a.filename ? '（' + esc(a.filename) + '）' : '') + '</li>'; });
+                html += '</ul>';
+            }
+            el.innerHTML = html;
+            document.getElementById('paramCheckExportBtn').disabled = !lastParamCheck.anomalies.length;
+            document.getElementById('paramCheckOverlay').classList.remove('hidden');
+        }
+        function hideParamCheck() { document.getElementById('paramCheckOverlay').classList.add('hidden'); }
+        function exportParamCheckCSV() {
+            if (!lastParamCheck || !lastParamCheck.anomalies.length) return;
+            const esc = v => { v = v === undefined || v === null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+            const cols = ['jd_id', 'clip', 'filename', 'scene', 'shot', 'take', 'camera', 'field', 'label', 'value', 'baseline', 'desc'];
+            const csv = '\ufeff' + [cols.join(',')].concat(lastParamCheck.anomalies.map(a => cols.map(c => esc(a[c])).join(','))).join('\n') + '\n';
+            downloadFile(csv, '参数异常清单.csv', 'text/csv;charset=utf-8');
+        }
+
         // ============ 下拉菜单 ============
         function syncMenuAria() {
             document.querySelectorAll('.toolbar-menu').forEach(menu => {
@@ -6375,6 +6481,10 @@ html,body{height:auto;}
                 }
                 if (!document.getElementById('changelogOverlay').classList.contains('hidden')) {
                     hideChangelog();
+                    return;
+                }
+                if (!document.getElementById('paramCheckOverlay').classList.contains('hidden')) {
+                    hideParamCheck();
                     return;
                 }
                 if (document.getElementById('exportPanel').style.display === 'block') {
