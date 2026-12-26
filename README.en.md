@@ -23,14 +23,14 @@ Built by Jamie, who has worked in film for about 20 years and now works as a DIT
 ## Status and honest limits
 
 - macOS-first. The CLI also runs on Linux.
-- Docs, UI and code comments are bilingual: English sits next to Chinese (docs as `*.en.md`, UI switchable Chinese/English/Bilingual, comments keep Chinese with English alongside). Exemption: `J-DIT重命名/original/批量重命名.v0.py` is a historical snapshot (the differential-test baseline) and is neither translated nor modified; test-data strings, sample content and third-party libraries are likewise left as-is.
+- Docs, UI and code comments are bilingual: English sits next to Chinese (docs as `*.en.md`, UI switchable Chinese/English, comments keep Chinese with English alongside). Exemption: `J-DIT重命名/original/批量重命名.v0.py` is a historical snapshot (the differential-test baseline) and is neither translated nor modified; test-data strings, sample content and third-party libraries are likewise left as-is.
 - Report formats come from Chinese film sets. If your script or camera report looks different, that is exactly the contribution this project wants: open an issue with a synthetic or anonymized sample.
 - This is a personal tool, provided as is, with **no promise of support or response time**.
 
 ## Language and appearance settings
 
-- **Workbench**: the gear "System Settings" in the toolbar switches UI language (Chinese / English / Bilingual, bilingual by default) and appearance (Auto follow system / Light / Dark); choices persist in the browser.
-- **Analyzer / Rename GUIs**: each has a "System Settings" entry for language (Chinese / English / Bilingual, Chinese by default) and appearance (Auto / Light / Dark), saved to `gui-settings.json` in the user config directory and applied on restart.
+- **Workbench**: the gear "System Settings" in the toolbar switches UI language (Chinese / English, Chinese by default) and appearance (Auto follow system / Light / Dark); choices persist in the browser.
+- **Analyzer / Rename GUIs**: each has a "System Settings" entry for language (Chinese / English, Chinese by default) and appearance (Auto / Light / Dark), saved to `gui-settings.json` in the user config directory and applied on restart.
 - **CLI**: global `--lang zh|en` (Chinese by default, env `JDIT_LANG` also works); `--json` keys, enum values, exit codes and export CSV headers never change with language.
 - Script output (Lua / install and build scripts) is bilingual side by side; English-header script/camera reports merge directly (synthetic samples in `tests/fixtures/english-headers-20261226/`).
 

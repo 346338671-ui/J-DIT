@@ -14,6 +14,8 @@ Each release is grouped as "Added / Changed / Fixed"; empty groups are omitted.
 
 - Raised Workbench buttons: in light mode the toolbar buttons were greyer than the toolbar itself and looked sunken. Every button class (toolbar, dialogs, verify, project +, panel collapse, module capsule, settings option cards) now reads raised — top inner highlight, soft bottom shadow, clearer edge — and only sinks while pressed; the Export primary button and the active capsule segment stay blue and raised. One token set serves both light and dark modes. Follow-up from real-device feedback (buttons looked floating, not raised): tightened to a physical-key feel — solid 2px bottom edge for thickness, short firm shadow (small offset, small blur), near-flat face, restrained highlight; press-to-sink kept.
 
+- Removed the UI "Bilingual" language tier: Workbench/Analyzer/Rename now offer Chinese / English only, Chinese by default; a previously saved bilingual choice (Workbench localStorage, GUI settings file) migrates to Chinese automatically on open. The changelog dialog shows the single edition matching the current language. Paired Chinese/English documents are unchanged.
+
 ## v0.2.0 (2026-12-26)
 
 ### Added

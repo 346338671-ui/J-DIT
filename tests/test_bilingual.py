@@ -14,7 +14,7 @@
 - 第 2 批（本批）：CLI 每条命令 description_en 与参数 description_en 非空、
   SKILL.md/SKILL.en.md 成对、CHANGELOG 中英版本号一致、--lang en 输出英文。
 - 第 3 批：界面 i18n 字典中英 key 一致、data-i18n/t() 引用 key 存在、
-  系统设置（语言三档+颜色三档）入口存在。
+  系统设置（语言两档+颜色三档）入口存在。
 - 第 4 批：Analyzer + 重命名 GUI 字典中英 key 一致、t() 引用存在、
   无字典外中文字符串、系统设置入口与持久化、无头运行时语言/调色板。
 - 第 5 批：代码注释/docstring 中英并列（静态审查，无新增开关）。
@@ -252,7 +252,7 @@ class TestBilingualUiDict(unittest.TestCase):
             encoding="utf-8")
         cls.zh = ui_dict_keys(cls.html, "JDIT_I18N_ZH")
         cls.en = ui_dict_keys(cls.html, "JDIT_I18N_EN")
-        cls.both = ui_dict_keys(cls.html, "JDIT_I18N_BOTH")
+        cls.both = ui_dict_keys(cls.html, "JDIT_LEGACY_LABELS")
 
     def test_ui_dict_keys_match(self):
         if not UI_DICT_ENABLED:
@@ -263,7 +263,7 @@ class TestBilingualUiDict(unittest.TestCase):
                          % (sorted(self.zh - self.en)[:10],
                             sorted(self.en - self.zh)[:10]))
         self.assertTrue(self.both <= self.zh,
-                        "both 覆盖表出现字典外 key：%s"
+                        "旧双语标签映射表出现字典外 key：%s"
                         % sorted(self.both - self.zh)[:10])
 
     def test_data_i18n_refs_exist(self):
@@ -287,21 +287,20 @@ class TestBilingualUiDict(unittest.TestCase):
     def test_language_option_labels_fixed(self):
         # 语言选项用各自母语名固定显示，不随界面语言变（Jamie 实测要求）
         # Language options keep their native names in every UI language.
-        for name in ("JDIT_I18N_ZH", "JDIT_I18N_EN", "JDIT_I18N_BOTH"):
+        for name in ("JDIT_I18N_ZH", "JDIT_I18N_EN"):
             m = re.search(r"const %s = \{(.*?)\n        \};" % name,
                           self.html, re.S)
             self.assertIsNotNone(m, name)
             body = m.group(1)
             for key, val in (("settings.langZh", "中文"),
-                             ("settings.langEn", "English"),
-                             ("settings.langBoth", "双语")):
+                             ("settings.langEn", "English")):
                 self.assertIn('"%s": "%s"' % (key, val), body,
                               "%s %s 应固定为 %s" % (name, key, val))
 
     def test_settings_panel_and_theme(self):
         for token in ('id="systemSettingsBtn"', 'id="systemSettingsOverlay"',
                       'data-lang-option="zh"', 'data-lang-option="en"',
-                      'data-lang-option="both"', 'data-theme-option="auto"',
+                      'data-theme-option="auto"',
                       'data-theme-option="light"', 'data-theme-option="dark"',
                       'theme-preview-auto', 'theme-preview-light',
                       'theme-preview-dark', 'html[data-theme="light"]',
@@ -309,6 +308,15 @@ class TestBilingualUiDict(unittest.TestCase):
                       "localStorage.setItem('jdit_theme'",
                       'prefers-color-scheme: dark'):
             self.assertIn(token, self.html, "系统设置/主题缺失：%s" % token)
+        # 双语档已删（Jamie 要求）：无双语按钮/字典档，默认中文，
+        # 存量 localStorage 'both' 自动迁移中文并写回
+        # Bilingual tier removed: no button/dict tier, Chinese default,
+        # stored localStorage 'both' migrates to Chinese and is written back.
+        self.assertNotIn('data-lang-option="both"', self.html)
+        self.assertNotIn("JDIT_I18N_BOTH", self.html)
+        self.assertNotIn("settings.langBoth", self.html)
+        self.assertIn("let jditLang = 'zh';", self.html)
+        self.assertIn("localStorage.setItem('jdit_lang', 'zh')", self.html)
 
 
 # 第 4 批：Analyzer + 重命名两个 Tkinter GUI 的 i18n 字典与系统设置
@@ -403,7 +411,7 @@ class TestBilingualGuiDict(unittest.TestCase):
                               "save_gui_settings", "apply_gui_settings",
                               "detect_system_appearance", "resolve_appearance",
                               "gui-settings.json", "JDIT_GUI_SETTINGS_DIR",
-                              'GUI_LANGUAGES = ("zh", "en", "both")',
+                              'GUI_LANGUAGES = ("zh", "en")',
                               'GUI_APPEARANCES = ("auto", "light", "dark")'):
                     self.assertIn(token, src, "系统设置缺失 %s：%s" % (rel, token))
 
@@ -465,8 +473,11 @@ class TestBilingualGuiRuntime(unittest.TestCase):
         rule = mod.NamingRule(prefix="X{n}_", count_prefix=True)
         self.assertEqual(mod.generate_new_name("A001C001.mov", 5, rule),
                          "X5_A001C001.mov")
-        mod.apply_gui_settings({"language": "both", "appearance": "dark"})
-        self.assertEqual(mod.t('重命名规则'), "重命名规则 / Rename rules")
+        # 旧版双语档已删：存量 both 自动迁移中文
+        # Legacy bilingual tier removed: stored 'both' migrates to Chinese.
+        applied = mod.apply_gui_settings({"language": "both", "appearance": "dark"})
+        self.assertEqual(applied["language"], "zh")
+        self.assertEqual(mod.t('重命名规则'), "重命名规则")
         mod.apply_gui_settings({"language": "zh", "appearance": "auto"})
         self.assertEqual(mod.t('重命名规则'), "重命名规则")
 

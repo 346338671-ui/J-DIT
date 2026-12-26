@@ -253,7 +253,6 @@ I18N_ZH = {
     '系统设置': '系统设置',
     '界面语言': '界面语言',
     '中文': '中文',
-    '双语': '双语',
     '界面颜色': '界面颜色',
     '自动跟随系统': '自动跟随系统',
     '明亮': '明亮',
@@ -429,7 +428,6 @@ I18N_EN = {
     '系统设置': 'System Settings',
     '界面语言': 'UI language',
     '中文': '中文',
-    '双语': '双语',
     '界面颜色': 'Appearance',
     '自动跟随系统': 'Auto (follow system)',
     '明亮': 'Light',
@@ -444,21 +442,21 @@ I18N_EN = {
 }
 
 
-# 界面语言：zh 中文 / en English / both 双语（默认中文，保持原有界面）
-# UI language: zh Chinese / en English / both bilingual (Chinese by default)
+# 界面语言：zh 中文 / en English（默认中文；旧版双语档已删，存量 both 迁移中文）
+# UI language: zh Chinese / en English (Chinese by default; legacy 'both' migrates to zh)
 _LANG = "zh"
 # 界面颜色：auto 自动跟随系统 / light 明亮 / dark 暗色（默认自动）
 # Appearance: auto follow system / light / dark (auto by default)
 _APPEARANCE = "auto"
 _RESOLVED_APPEARANCE = "dark"
 _SETTINGS = {"language": "zh", "appearance": "auto"}
-GUI_LANGUAGES = ("zh", "en", "both")
+GUI_LANGUAGES = ("zh", "en")
 GUI_APPEARANCES = ("auto", "light", "dark")
 
 
 def t(key, *args):
-    """按当前界面语言取文案；key 为中文模板（{0} 等占位符），双语档中英并列。
-    Look up UI text by its Chinese template key; bilingual mode joins both.
+    """按当前界面语言取文案；key 为中文模板（{0} 等占位符）。
+    Look up UI text by its Chinese template key.
     数据值/导出格式不走这里，不随语言变。
     Data values and export formats never go through here."""
     zh = I18N_ZH.get(key, key)
@@ -466,14 +464,7 @@ def t(key, *args):
     if args:
         zh = zh.format(*args)
         en = en.format(*args)
-    if _LANG == "en":
-        return en
-    if _LANG == "both":
-        if zh == en:
-            return zh
-        sep = "\n" if ("\n" in zh or len(zh) > 24) else " / "
-        return zh + sep + en
-    return zh
+    return en if _LANG == "en" else zh
 
 
 def gui_settings_dir():
@@ -580,7 +571,7 @@ def resolve_appearance(appearance=None):
 
 
 def open_gui_settings_dialog(root, colors):
-    """系统设置弹窗：语言（中文/English/双语）+ 颜色（自动/明亮/暗色）。
+    """系统设置弹窗：语言（中文/English）+ 颜色（自动/明亮/暗色）。
     保存只写配置，重启应用后生效（弹窗内有说明）；返回控件 dict 供测试。
     System-settings dialog; saving writes config only and takes effect on
     restart (explained in the dialog). Returns a widget dict for tests."""
@@ -610,7 +601,6 @@ def open_gui_settings_dialog(root, colors):
     _label(t('界面语言'), bold=True).pack(fill="x")
     _radio(t('中文'), lang_var, "zh").pack(fill="x", padx=(12, 0))
     _radio("English", lang_var, "en").pack(fill="x", padx=(12, 0))
-    _radio(t('双语'), lang_var, "both").pack(fill="x", padx=(12, 0))
     _label(t('界面颜色'), bold=True).pack(fill="x", pady=(12, 0))
     _radio(t('自动跟随系统'), appearance_var, "auto").pack(fill="x", padx=(12, 0))
     _radio(t('明亮'), appearance_var, "light").pack(fill="x", padx=(12, 0))
@@ -1566,6 +1556,10 @@ def apply_gui_settings(settings=None):
     _LANG = settings.get("language") if settings.get("language") in GUI_LANGUAGES else "zh"
     _APPEARANCE = (settings.get("appearance")
                    if settings.get("appearance") in GUI_APPEARANCES else "auto")
+    # 存量 both/非法值迁移中文并同步回 _SETTINGS，设置弹窗单选才有选中项
+    # Normalize legacy 'both'/invalid back into _SETTINGS for the dialog radios.
+    _SETTINGS["language"] = _LANG
+    _SETTINGS["appearance"] = _APPEARANCE
     _RESOLVED_APPEARANCE = resolve_appearance(_APPEARANCE)
     globals().update(PALETTES[_RESOLVED_APPEARANCE])
     APP_TITLE = t('J-DIT Analyzer v{0} — DIT 分区分析', VERSION)

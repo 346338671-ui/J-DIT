@@ -18,6 +18,6 @@ Three places: the source repo (Mac `~/Desktop/J-DIT` and the working copy `works
     - New or changed public documents ship in both languages in the same batch; never change only one side.
     - English files sit next to the Chinese ones, English name + `.en` suffix (e.g. `lua/Silverstack安装说明.md` → `lua/Silverstack-Install.en.md`, `cli/README.md` → `cli/README.en.md`). Heading levels match between the two editions; register new document pairs in the `tests/test_bilingual.py` mapping table before delivery.
     - New CLI commands must carry a non-empty `description_en`; without one they do not merge.
-    - New interface strings go into the i18n dictionary in both languages; no hard-coded single-language strings.
+    - New interface strings go into the i18n dictionary in both languages; no hard-coded single-language strings. UI language is Chinese/English only (Chinese by default), no bilingual tier (removed 2026-12-26).
     - When a code comment changes in Chinese, change the English with it; bilingual comments stay in sync.
     - The CHANGELOG is written in both languages (`CHANGELOG.md` + `CHANGELOG.en.md`) and both editions are injected into the Workbench.

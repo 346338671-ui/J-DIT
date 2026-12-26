@@ -5,13 +5,12 @@ Inject the repo-root CHANGELOG.md / CHANGELOG.en.md (single source of truth)
 into the embedded copies inside the Workbench HTML.
 
 Workbench 是单文件 HTML、离线打开也要能看更新日志，所以内容内嵌在
-JDIT_CHANGELOG_MD / JDIT_CHANGELOG_EN_MD 常量里，界面按语言档显示对应版本
-（双语档中英连排）；这两份副本不手工维护，改完 CHANGELOG 跑本脚本重新生成。
+JDIT_CHANGELOG_MD / JDIT_CHANGELOG_EN_MD 常量里，界面按当前语言显示对应单份；这两份副本不手工维护，改完 CHANGELOG 跑本脚本重新生成。
 tests/test_changelog.py 会校验两份内嵌内容与源文件一致，忘了跑脚本测试会红。
 
 The Workbench is a single HTML file and must show the changelog offline, so
 both editions live in the JDIT_CHANGELOG_MD / JDIT_CHANGELOG_EN_MD constants
-and the UI picks by language tier (bilingual shows both). Never hand-edit the
+and the UI shows the edition matching the current language. Never hand-edit the
 embedded copies; rerun this script after editing either changelog.
 tests/test_changelog.py verifies both copies match their sources.
 """

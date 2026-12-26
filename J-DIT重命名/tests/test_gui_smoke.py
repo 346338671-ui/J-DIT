@@ -188,13 +188,13 @@ class GuiTestBase(unittest.TestCase):
 
 
 # ===========================================================================
-# 双语化第 4 批：系统设置（语言三档 + 颜色三档）
-# Bilingual batch 4: System Settings (3 language tiers + 3 appearance tiers)
+# 双语化第 4 批：系统设置（语言两档 + 颜色三档）
+# Bilingual batch 4: System Settings (2 language tiers + 3 appearance tiers)
 # ===========================================================================
 class SettingsI18nTest(GuiTestBase):
-    """英文/双语界面与设置弹窗保存；中文默认界面由 WindowContractTest 覆盖。
-    English/bilingual UI and settings-dialog saving; Chinese default UI covered by
-    WindowContractTest.
+    """英文界面、存量 both 迁移与设置弹窗保存；中文默认由 WindowContractTest 覆盖。
+    English UI, legacy 'both' migration and settings-dialog saving; Chinese
+    default UI covered by WindowContractTest.
     """
 
     def _make_app(self, settings):
@@ -238,12 +238,15 @@ class SettingsI18nTest(GuiTestBase):
         self.assertEqual(("Original name", "New name"), tuple(tree["columns"]))
         self.assertEqual("Original name", tree.heading("Original name", "text"))
 
-    def test_bilingual_dark_ui(self):
+    def test_legacy_both_migrates_to_chinese_dark_ui(self):
+        # 双语档已删：存量 both 配置打开即中文界面，不白屏不报错
+        # Bilingual tier removed: stored 'both' opens as Chinese UI.
         root, app = self._make_app({"language": "both", "appearance": "dark"})
         self.assertIs(app.palette, self.mod.PALETTE_DARK)
         texts = self._all_texts(root)
-        self.assertIn("重命名规则 / Rename rules", texts)
-        self.assertIn("系统设置 / System Settings", texts)
+        self.assertIn("重命名规则", texts)
+        self.assertIn("系统设置", texts)
+        self.assertNotIn("重命名规则 / Rename rules", texts)
 
     def test_settings_dialog_save_persists(self):
         root, app = self._make_app({"language": "zh", "appearance": "auto"})
