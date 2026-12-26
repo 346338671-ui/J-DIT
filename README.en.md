@@ -74,8 +74,11 @@ Full command list: `cli/README.en.md`. Design notes: `docs/J-DIT-CLI-Command-Des
 
 ## App download
 
-<!-- App download teaser: fill in the download link and checksum in the final packaging batch -->
-A packaged macOS app is in preparation; the download link will be posted here. For now, run from source as in "Install and run" above.
+The packaged macOS app v0.2.0 is out: see the [Release page](https://github.com/346338671-ui/J-DIT/releases/tag/v0.2.0), or download [J-DIT-Workbench-v0.2.0.zip](https://github.com/346338671-ui/J-DIT/releases/download/v0.2.0/J-DIT-Workbench-v0.2.0.zip) directly. Unzip and drag the app to Applications; no Python install needed.
+
+- Apple silicon (arm64) only; Intel Macs cannot run it.
+- The app is not Apple-notarized, so Gatekeeper blocks the first launch: right-click the app and choose "Open", then "Open" again, or use "Open Anyway" under System Settings → Privacy & Security.
+- SHA-256: `82244a2cb2282720efe2d19480b79f3288c1f75341babf7c422ed683d2ea4c2d`
 
 ## Missing binary files
 

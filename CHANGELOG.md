@@ -12,6 +12,7 @@
 
 ### 变更
 
+- README 补 App 下载入口：v0.2.0 Release 链接、附件 `J-DIT-Workbench-v0.2.0.zip` 直链与 SHA-256 校验和，注明仅 Apple 芯片（arm64）、未公证首次打开需右键「打开」。
 - README 演示图更新：`docs/images/workbench-merge.png` 换成当前界面截图（中文、暗色，系统设置齿轮、凸起按钮、JD-ID 列与成绩颜色可见，虚构演示数据）；英文 README 改用英文界面图 `docs/images/workbench-merge.en.png`。
 
 - Workbench 按钮凸起质感：明亮模式下工具栏按钮底色比工具栏还灰、看起来凹下去。全部按钮类（工具栏、弹窗、校验、项目栏 +、折叠按钮、模块胶囊、设置面板选项卡片）统一凸起：顶部内高光、底部轻投影、边框层次拉开，按下时才下沉；导出主按钮与胶囊选中段保持蓝色凸起。明亮/暗色两模式同一套令牌。实测反馈投影太飘、像漂浮，收成实体按键感：底部 2px 实边厚度、投影短而实（小偏移小模糊）、面色接近平面、高光克制，按下下沉保留。
@@ -22,7 +23,7 @@
 
 ### 新增
 
-- macOS App 打包版：Workbench 以 `J-DIT-Workbench-v0.2.0-macOS.zip` 提供下载（GitHub Release 附件，含 App 与中英使用说明），解压后拖到「应用程序」即可用，不用装 Python。App 未做 Apple 公证，首次打开会被 Gatekeeper 拦，需右键「打开」或在「隐私与安全性」里点「仍要打开」，说明文件里写了步骤与 SHA-256 校验和。
+- macOS App 打包版：Workbench 以 `J-DIT-Workbench-v0.2.0.zip` 提供下载（GitHub Release 附件，含 App 与中英使用说明），解压后拖到「应用程序」即可用，不用装 Python。App 未做 Apple 公证，首次打开会被 Gatekeeper 拦，需右键「打开」或在「隐私与安全性」里点「仍要打开」，说明文件里写了步骤与 SHA-256 校验和。
 
 - 双语化（第 0–2 批）：公开文档中英成对，英文版并列命名（如 `README.en.md`）；CLI 51 条命令补齐英文描述，新增全局 `--lang zh|en`（默认中文，环境变量 `JDIT_LANG` 可设，`--lang` 优先），capabilities/schema/help 与错误提示按语言输出，`--json` 键名、枚举值与退出码不变；`skill export` 同时生成 `cli/SKILL.md` 与 `cli/SKILL.en.md`；MCP 4 个工具描述与 engine 错误信息中英并列；新增英文更新日志 `CHANGELOG.en.md`。界面语言切换与颜色模式见下条（第 3 批）。
 - 未来系统蓝图：新增 `docs/未来系统蓝图.md` 与英文版 `docs/Future-System-Blueprint.en.md`（2026-12-26 初版），记录系统分层、安全模式（observe/operate/never）、读回确认、证据分级、双路线与分阶段路线。蓝图是方向文档不是实施承诺，未批准项不自动进入开发。
