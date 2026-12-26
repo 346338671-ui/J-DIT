@@ -284,6 +284,20 @@ class TestBilingualUiDict(unittest.TestCase):
                          "t() 引用了字典不存在的 key：%s"
                          % sorted(refs - self.zh)[:10])
 
+    def test_language_option_labels_fixed(self):
+        # 语言选项用各自母语名固定显示，不随界面语言变（Jamie 实测要求）
+        # Language options keep their native names in every UI language.
+        for name in ("JDIT_I18N_ZH", "JDIT_I18N_EN", "JDIT_I18N_BOTH"):
+            m = re.search(r"const %s = \{(.*?)\n        \};" % name,
+                          self.html, re.S)
+            self.assertIsNotNone(m, name)
+            body = m.group(1)
+            for key, val in (("settings.langZh", "中文"),
+                             ("settings.langEn", "English"),
+                             ("settings.langBoth", "双语")):
+                self.assertIn('"%s": "%s"' % (key, val), body,
+                              "%s %s 应固定为 %s" % (name, key, val))
+
     def test_settings_panel_and_theme(self):
         for token in ('id="systemSettingsBtn"', 'id="systemSettingsOverlay"',
                       'data-lang-option="zh"', 'data-lang-option="en"',

@@ -214,7 +214,7 @@ I18N_EN = {
     '系统设置': 'System Settings',
     '界面语言': 'UI language',
     '中文': '中文',
-    '双语': 'Bilingual',
+    '双语': '双语',
     '界面颜色': 'Appearance',
     '自动跟随系统': 'Auto (follow system)',
     '明亮': 'Light',

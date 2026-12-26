@@ -8,6 +8,7 @@ Each release is grouped as "Added / Changed / Fixed"; empty groups are omitted.
 ### Fixed
 
 - Workbench blank page: UI translation rewrote already-translated text unconditionally; assigning an unchanged textContent still produces a DOM mutation, and the MutationObserver's async callback retriggered itself in an infinite loop that froze the page. All translation/settings writes are now guarded (textContent, title/placeholder/aria-label, aria-checked, data-theme, html lang — unchanged values are never written), and the observer coalesces each batch and drops mutation records produced by its own translation pass. A regression test now asserts the write guards exist.
+- Language option labels fixed to native names: the "中文" button showed as "Chinese" in the English UI; language options in all three UIs (Workbench/Analyzer/Rename) now always read "中文 / English / 双语" regardless of UI language.
 
 ### Changed
 

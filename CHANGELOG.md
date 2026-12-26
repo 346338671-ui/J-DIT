@@ -8,6 +8,7 @@
 ### 修复
 
 - Workbench 白屏：界面翻译对已翻译文本无条件重复赋值，同值赋值仍产生 DOM mutation，被 MutationObserver 异步回调反复自触发形成无限循环冻死页面。所有翻译/设置赋值改为同值不写（textContent、title/placeholder/aria-label、aria-checked、data-theme、html lang），observer 回调合并同批节点并丢弃自身翻译产生的 mutation 记录。新增防回归测试断言赋值守卫。
+- 语言选项标签固定母语名：系统设置里「中文」按钮在英文界面显示成 Chinese，现三界面（Workbench/Analyzer/重命名）语言选项统一固定显示「中文 / English / 双语」，不随界面语言变。
 
 ### 变更
 
