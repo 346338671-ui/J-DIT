@@ -6,7 +6,7 @@ A DIT toolkit for the paperwork after wrap: merge the script supervisor's report
 
 Built by Jamie, who has worked in film for about 20 years and now works as a DIT. J-DIT was used on his own shoots first, then open-sourced.
 
-![J-DIT Workbench merging a script report with a camera report (synthetic data)](docs/images/workbench-merge.png)
+![J-DIT Workbench merging a script report with a camera report (synthetic data)](docs/images/workbench-merge.en.png)
 
 ## Features
 
