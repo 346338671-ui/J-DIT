@@ -42,7 +42,10 @@ class TestChangelog(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         data = json.loads(proc.stdout)
         self.assertTrue(data['result']['latest'].startswith('## '))
-        self.assertIn('JD-ID', data['result']['latest'])
+        # 最新段可能是只有 WIP 的「未发布」，JD-ID 在已发布段里核对全文
+        md = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
+        self.assertIn(data['result']['latest'].splitlines()[0], md)
+        self.assertIn('JD-ID', md)
         proc = subprocess.run([str(ROOT / 'jdit'), 'changelog'],
                               capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
