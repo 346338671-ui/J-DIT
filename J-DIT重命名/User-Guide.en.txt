@@ -1,0 +1,74 @@
+J-DIT重命名 (J-DIT Rename) User Guide
+====================
+
+[INSTALL]
+1. Unzip the package and drag "J-DIT重命名.app" into the
+   Applications folder.
+2. If the first launch says the developer cannot be verified,
+   right-click the app, choose "Open", then click "Open" once
+   more; after that it opens with a normal double-click.
+   If right-click "Open" is still blocked (common on newer macOS),
+   go to the bottom of "System Settings > Privacy & Security",
+   click "Open Anyway", and confirm once.
+3. System requirements: a Mac with Apple Silicon (M-series chip),
+   macOS 11 or later. No other software needed.
+
+[BASIC USE]
+1. Click "导入文件 / 文件夹" (Import files / folder) at the top
+   right and choose the files to rename, or choose a folder
+   (importing a folder imports only the files in its first level,
+   not files in subfolders).
+2. Fill in the rules under "重命名规则" (Rename rules); the
+   "实时预览" (Live preview) below shows the renamed result
+   immediately.
+3. Once the preview looks right, click "执行重命名"
+   (Execute rename) at the bottom right.
+4. Renamed by mistake? Click "撤销上一步" (Undo last step) at the
+   bottom left, or press ⌘Z to restore the last batch; you can
+   undo multiple batches in a row (up to 50).
+Note: undo history disappears when the app closes, so confirm
+before closing.
+
+[THE FIVE RULES]
+(The five rules can be combined; the extension is never changed)
+- Prefix: add text at the very front of the filename.
+- Suffix: add text at the end of the filename (before the extension).
+- Insert text: insert text "before" or "after" a given piece of text.
+- Replace text: replace one piece of text in the filename with another.
+- Position replace: replace the characters from position X to
+  position Y in the filename with the given text
+  (positions count from 1, extension not included).
+
+[COUNTER {n}]
+1. Write {n} in any rule's text to insert a sequence number,
+   e.g. suffix _{n} turns files into xxx_1, xxx_2, xxx_3, ...
+2. For the number to take effect, both conditions must hold:
+- "启用计数" (Enable counter) at the top is checked;
+- "应用计数" (Apply counter) on that row's right side is checked.
+When unchecked, {n} stays literally in the filename.
+3. "起始数字" (Start number) decides where the sequence starts,
+   default 1.
+
+[PREVIEW AND CONFLICTS]
+- The preview table shows the original filename on the left and
+  the new filename on the right; drag the divider in the middle
+  of the header to adjust the two column widths.
+- If a new name collides with an existing file or with another
+  name in the same batch, that row turns red and the status bar
+  shows the conflict count; with conflicts present, execution is
+  blocked — adjust the rules first.
+- With many files the preview shows only the first 300 rows, but
+  execution processes all files, and the conflict count is also
+  computed over all files.
+
+[SHORTCUTS]
+- ⌘O Import files / folder
+- ⌘R Execute rename
+- ⌘Z Undo last step
+- ⌘Q Quit
+
+[OTHER]
+- The interface follows the system's light / dark appearance;
+  restart the app after switching appearance for it to take effect.
+- Before batch-renaming important files, try the rules on a few
+  copies first.

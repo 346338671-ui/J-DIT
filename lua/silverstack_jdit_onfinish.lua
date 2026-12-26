@@ -12,16 +12,31 @@ Silverstack 9.2+ Lua post-step 脚本（onFinish）。
 明确报错（Silverstack jobs 视图可见），不静默。
 
 安装见同目录《Silverstack安装说明.md》。先改下面 CONFIG 三行再启用。
+J-DIT x Silverstack Lab/XT: auto-archive + merge + update material index after a job.
+Silverstack 9.2+ Lua post-step (onFinish). What it does: after a successful copy/backup job,
+calls lua/jdit_onfinish.py to (1) copy Silverstack export CSVs from the Working Path into the
+J-DIT project day package material/, (2) material append to update the accumulated index
+(exports/素材检索表-累积.xlsx, accumulated material index), (3) auto sheets merge when the day package
+sheets/ holds script + camera sheets (exports/合并结果.csv, merged result). Red lines: copying and
+verification stay manual; this script only archives and processes data afterwards, never
+deletes/moves/rewrites original media or source CSVs, never touches card formatting. Failed
+jobs, missing CSVs and unfilled config error explicitly (visible in Silverstack jobs view),
+never silently. Install: see Silverstack-Install.en.md in this folder. Edit the CONFIG lines
+below before enabling.
 --]]
 
 local CONFIG = {
     -- J-DIT 根目录（Mac 桌面版默认位置；不在桌面就改成实际路径）
+    -- J-DIT root (Mac desktop default; change if it lives elsewhere)
     jdit_home = (os.getenv("HOME") or "") .. "/Desktop/J-DIT",
     -- J-DIT 项目目录（jdit project init 建的那个）——必填，留空会明确报错
+    -- J-DIT project directory (created by jdit project init) - required; empty errors explicitly
     project_dir = "",
     -- 拍摄日 YYYY-MM-DD；留空 = 从 CSV 的 Shooting Date 自动读
+    -- Shooting day YYYY-MM-DD; empty = read Shooting Date from the CSV
     shooting_date = "",
     -- 场记单/摄影单固定路径（可选）；留空 = 在日期包 sheets/ 里按文件名找
+    -- Fixed script/camera sheet paths (optional); empty = find by filename in day-package sheets/
     script_sheet = "",
     camera_sheet = "",
     python = "/usr/bin/python3",
@@ -39,10 +54,10 @@ end
 
 function onFinish(assets, resources, workingPath, success)
     if CONFIG.project_dir == "" then
-        error("J-DIT onFinish: CONFIG.project_dir 没填，先在脚本顶部填 J-DIT 项目目录再启用")
+        error("J-DIT onFinish: CONFIG.project_dir 没填，先在脚本顶部填 J-DIT 项目目录再启用 / CONFIG.project_dir is empty; fill in the J-DIT project directory at the top of the script before enabling")
     end
     if not workingPath or workingPath == "" then
-        error("J-DIT onFinish: post-step 没配 Working Path（应指向 Silverstack CSV 导出目录）")
+        error("J-DIT onFinish: post-step 没配 Working Path（应指向 Silverstack CSV 导出目录）/ post-step has no Working Path (should point at the Silverstack CSV export folder)")
     end
 
     local helper = CONFIG.jdit_home .. "/lua/jdit_onfinish.py"
@@ -62,11 +77,15 @@ function onFinish(assets, resources, workingPath, success)
 
     -- 助手把一行摘要打到 stdout、报告 JSON 落项目 exports/；
     -- 退出码非 0（失败或需人工确认）时 error() 让 jobs 视图标红，不静默。
+    -- Helper prints a one-line summary to stdout and drops a report JSON in project exports/;
+    -- non-zero exit (failure or needs human confirmation) error()s so the jobs view flags red,
+    -- never silent.
     local ok, _, code = os.execute(cmd)
     if not ok then
         error(string.format(
             "J-DIT onFinish 需处理（助手退出码 %s）：看项目 exports/ 下最新 J-DIT-onFinish-*.json 报告；"
-            .. "原始素材与源 CSV 未被改动", tostring(code)))
+            .. "原始素材与源 CSV 未被改动 / J-DIT onFinish needs attention (helper exit code %s): see the latest "
+            .. "J-DIT-onFinish-*.json report in project exports/; original media and source CSVs untouched", tostring(code), tostring(code)))
     end
-    return "J-DIT onFinish 完成：CSV 已归档、检索表已更新（报告在项目 exports/）"
+    return "J-DIT onFinish 完成：CSV 已归档、检索表已更新（报告在项目 exports/）/ J-DIT onFinish done: CSVs archived, material index updated (report in project exports/)"
 end

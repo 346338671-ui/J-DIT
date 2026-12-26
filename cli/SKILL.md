@@ -17,6 +17,8 @@
 - 调用一律带 `--json`，stdout 只解析一个 JSON 对象 `{ok, command, result|error}`；
   业务异常（退出码 1）时 result 里仍有完整清单，error 说明原因。
 - 每条命令自动留任务记录；查刚才跑了什么用 `jdit jobs list/status <id> --json`。
+- 界面语言：默认中文，`--lang en` 或环境变量 `JDIT_LANG=en` 切英文（help/capabilities/
+  schema/错误提示）；--json 键名、枚举值、退出码不随语言变。英文版见 cli/SKILL.en.md。
 
 ## 退出码怎么处理
 
@@ -95,7 +97,7 @@
 
 ### `jdit changelog` [只读]
 
-查看更新日志（仓库根 CHANGELOG.md，最新版在最上）；--latest 只看最新一版
+查看更新日志（仓库根 CHANGELOG.md，最新版在最上；--lang en 读 CHANGELOG.en.md）；--latest 只看最新一版
 
 - 用法：`jdit changelog [--latest] [--json]`
 - 参数：`--latest` 只看最新一版；`--json` JSON 输出
@@ -358,10 +360,10 @@
 
 ### `jdit skill export` [写新文件]
 
-从 COMMANDS 注册表自动生成给 Agent 读的 SKILL.md（单一事实源）；缺省写 cli/SKILL.md
+从 COMMANDS 注册表自动生成给 Agent 读的 SKILL.md 与 SKILL.en.md（单一事实源）；缺省写 cli/ 下两份
 
 - 用法：`jdit skill export [--out SKILL.md] [--force] [--json]`
-- 参数：`--out` 输出路径，缺省 cli/SKILL.md；`--force` 允许覆盖；`--json` JSON 输出
+- 参数：`--out` 输出路径，缺省 cli/SKILL.md（同时生成 .en.md）；`--force` 允许覆盖；`--json` JSON 输出
 - 输出：`out`, `commands`, `version`, `bytes`
 
 ### `jdit project init` [写新文件]

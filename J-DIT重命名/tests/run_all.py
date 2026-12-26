@@ -6,6 +6,10 @@
     python3 run_all.py test_diff_naming test_v0_snapshot   # 只跑指定模块/用例
 
 退出码：0 = 无 FAIL/ERROR（允许 SKIP，会在汇总里显著标出）；1 = 存在 FAIL/ERROR。
+J-DIT Rename test-suite entry (stdlib unittest only). Usage:
+/Library/Frameworks/Python.framework/Versions/3.10/bin/python3 run_all.py; python3 run_all.py
+test_diff_naming test_v0_snapshot (selected modules/cases only). Exit codes: 0 = no FAIL/ERROR
+(SKIP allowed, flagged in the summary); 1 = FAIL/ERROR present.
 """
 
 import os
@@ -20,6 +24,7 @@ for _path in (HERE, PROJECT_ROOT):
         sys.path.insert(0, _path)
 
 # 消除 macOS 上 Tk 8.6 的弃用警告噪音。
+# Silence macOS Tk 8.6 deprecation-warning noise.
 os.environ.setdefault("TK_SILENCE_DEPRECATION", "1")
 
 
@@ -63,7 +68,9 @@ class SummaryResult(unittest.TextTestResult):
 
 
 def _module_of(test):
-    """test id 的模块名，用于汇总分组。"""
+    """test id 的模块名，用于汇总分组。
+    Module name of a test id, for summary grouping.
+    """
     test_id = getattr(test, "id", lambda: str(test))()
     return test_id.split(".")[0] if "." in test_id else test_id
 

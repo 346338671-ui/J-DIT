@@ -3,6 +3,10 @@
 覆盖 API_CONTRACT.md 第 2 节「必须保持不变」的界面行为，以及第 4 节 #7-#15
 （防抖/原地更新、300 行预览、列宽自适应、标题字体、minsize、撤销汇报、状态栏、
 面板主线程、快捷键）。每个用例结束都会 close()/destroy() 根窗口。
+Widget-level smoke tests (no manual interaction): hidden Tk root + create_app(root). Covers
+API_CONTRACT.md section 2 must-not-change UI behavior and section 4 #7-#15 (debounce/in-place
+update, 300-row preview, column-width autofit, title font, minsize, undo reporting, status bar,
+panel main thread, shortcuts). Every case close()/destroy()s its root.
 """
 
 import contextlib
@@ -46,6 +50,12 @@ class GuiTestBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="bnr_gui_")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        # 系统设置隔离：空目录=默认中文+自动，不受本机 gui-settings.json 影响
+        # System-settings isolation: empty dir = Chinese + auto defaults, unaffected by this
+        # machine's gui-settings.json
+        self._old_settings_dir = os.environ.get("JDIT_GUI_SETTINGS_DIR")
+        os.environ["JDIT_GUI_SETTINGS_DIR"] = os.path.join(self.tmp, "settings")
+        self.addCleanup(self._restore_settings_dir)
 
         self.root = tk.Tk()
         self.root.withdraw()
@@ -65,10 +75,16 @@ class GuiTestBase(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
+    def _restore_settings_dir(self):
+        if self._old_settings_dir is None:
+            os.environ.pop("JDIT_GUI_SETTINGS_DIR", None)
+        else:
+            os.environ["JDIT_GUI_SETTINGS_DIR"] = self._old_settings_dir
+
     def _cleanup_app(self):
         try:
             self.app.close()
-        except Exception:  # noqa: BLE001 - 清理阶段不掩盖用例结果
+        except Exception:  # noqa: BLE001 - 清理阶段不掩盖用例结果 / noqa: BLE001 - cleanup must not mask the case result
             pass
         try:
             self.root.destroy()
@@ -76,8 +92,11 @@ class GuiTestBase(unittest.TestCase):
             pass
 
     # --- 工具 ---
+    # --- helpers ---
     def pump_until(self, predicate, timeout=4.0):
-        """跑一小段事件循环直到 predicate 为真（用于异步导入/防抖）。"""
+        """跑一小段事件循环直到 predicate 为真（用于异步导入/防抖）。
+        Run a short event loop until predicate holds (async import/debounce).
+        """
         state = {"ok": False}
         deadline = time.monotonic() + timeout
 
@@ -100,12 +119,16 @@ class GuiTestBase(unittest.TestCase):
         return state["ok"]
 
     def finish_import(self, entries, error=None):
-        """模拟一次导入完成（v1 定稿版 _finish_import 带 seq 防过期参数）。"""
+        """模拟一次导入完成（v1 定稿版 _finish_import 带 seq 防过期参数）。
+        Simulate an import finishing (final v1 _finish_import takes a seq anti-stale argument).
+        """
         self.app._load_seq += 1
         self.app._finish_import(entries, error, self.app._load_seq)
 
     def wait_until(self, predicate, timeout=1.0, interval=0.005):
-        """泵主线程事件循环直到 predicate 为真（异步预览回填用）。"""
+        """泵主线程事件循环直到 predicate 为真（异步预览回填用）。
+        Pump the main-thread event loop until predicate holds (async preview backfill).
+        """
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             self.root.update()
@@ -165,7 +188,83 @@ class GuiTestBase(unittest.TestCase):
 
 
 # ===========================================================================
+# 双语化第 4 批：系统设置（语言三档 + 颜色三档）
+# Bilingual batch 4: System Settings (3 language tiers + 3 appearance tiers)
+# ===========================================================================
+class SettingsI18nTest(GuiTestBase):
+    """英文/双语界面与设置弹窗保存；中文默认界面由 WindowContractTest 覆盖。
+    English/bilingual UI and settings-dialog saving; Chinese default UI covered by
+    WindowContractTest.
+    """
+
+    def _make_app(self, settings):
+        root = tk.Tk()
+        root.withdraw()
+        app = self.mod.create_app(root, settings=settings)
+        self.addCleanup(self._close_extra, root, app)
+        root.update_idletasks()
+        return root, app
+
+    def _close_extra(self, root, app):
+        try:
+            app.close()
+        except Exception:
+            pass
+        try:
+            root.destroy()
+        except tk.TclError:
+            pass
+        # 模块级语言复位，避免污染后续中文用例
+        # Reset module-level language so later Chinese cases stay clean.
+        self.mod.apply_gui_settings({"language": "zh", "appearance": "auto"})
+
+    def _all_texts(self, root):
+        texts = []
+        for widget in walk_widgets(root):
+            text = _safe_text(widget)
+            if text:
+                texts.append(str(text))
+        return texts
+
+    def test_english_light_ui(self):
+        root, app = self._make_app({"language": "en", "appearance": "light"})
+        self.assertEqual("J-DIT Rename", root.title())
+        self.assertIs(app.palette, self.mod.PALETTE_LIGHT)
+        texts = self._all_texts(root)
+        for expected in ("Rename rules", "System Settings", "Rename",
+                         "Enable counter", "Import files / folder"):
+            self.assertIn(expected, texts)
+        tree = app.preview_tree
+        self.assertEqual(("Original name", "New name"), tuple(tree["columns"]))
+        self.assertEqual("Original name", tree.heading("Original name", "text"))
+
+    def test_bilingual_dark_ui(self):
+        root, app = self._make_app({"language": "both", "appearance": "dark"})
+        self.assertIs(app.palette, self.mod.PALETTE_DARK)
+        texts = self._all_texts(root)
+        self.assertIn("重命名规则 / Rename rules", texts)
+        self.assertIn("系统设置 / System Settings", texts)
+
+    def test_settings_dialog_save_persists(self):
+        root, app = self._make_app({"language": "zh", "appearance": "auto"})
+        dlg = app.open_settings()
+        root.update_idletasks()
+        self.assertEqual("系统设置", dlg["top"].title())
+        dlg["language_var"].set("en")
+        dlg["appearance_var"].set("dark")
+        dlg["save_button"].invoke()
+        root.update_idletasks()
+        # 保存只写配置（重启生效），文件落在隔离的配置目录
+        # Saving writes config only (restart to apply); file lands in the isolated config dir.
+        self.assertEqual({"language": "en", "appearance": "dark"},
+                         self.mod.load_gui_settings())
+        self.assertTrue(os.path.isfile(self.mod.gui_settings_path()))
+        self.info.assert_called()  # 已提示重启生效 / restart-to-apply already prompted
+
+
+# ===========================================================================
 # 第 2 节：必须保持不变的界面
+# Section 2: UI that must not change
 # ===========================================================================
 class WindowContractTest(GuiTestBase):
     def test_window_title_geometry_and_minsize(self):
@@ -192,19 +291,22 @@ class WindowContractTest(GuiTestBase):
 
     def test_buttons_and_chinese_texts(self):
         # 苹果风格胶囊按钮是 Canvas 自绘（AppleButton），文案仍须齐全
+        # Apple-style capsule buttons are Canvas-drawn (AppleButton); labels must still all be
+        # present.
         button_texts = []
         for widget in self.find_widgets("Canvas"):
             try:
                 button_texts.append(widget.cget("text"))
             except tk.TclError:
                 continue
-        for expected in ("导入文件 / 文件夹", "清空", "执行重命名", "撤销上一步 (⌘Z)"):
+        for expected in ("导入文件 / 文件夹", "清空", "执行重命名", "撤销上一步 (⌘Z)",
+                         "系统设置"):
             self.assertIn(expected, button_texts)
         label_texts = [widget.cget("text") for widget in self.find_widgets("Label")]
         for expected in ("重命名规则", "实时预览：", "起始数字：", "前缀：", "后缀：",
                          "插入文字：", "替换文字：", "位置替换："):
             self.assertIn(expected, label_texts)
-        check_texts = button_texts  # 自绘勾选框同为 Canvas，文案已收集
+        check_texts = button_texts  # 自绘勾选框同为 Canvas，文案已收集 / Self-drawn checkboxes are Canvas too; labels already collected
         self.assertIn("启用计数", check_texts)
         self.assertEqual(5, check_texts.count("应用计数"), msg="5 行规则各有一个「应用计数」")
 
@@ -216,7 +318,7 @@ class WindowContractTest(GuiTestBase):
         ]
         self.assertEqual(1, len(status_labels), msg="状态栏 Label 应绑定 status_var")
         self.assertIn(str(status_labels[0].cget("foreground")),
-                      ("#6e6e73", "#98989f"))  # 浅/深色 secondaryLabel
+                      ("#6e6e73", "#98989f"))  # 浅/深色 secondaryLabel / light/dark secondaryLabel
 
     def test_section_heading_font_bold_and_platform_default_family(self):
         labels = self.find_widgets("Label", "重命名规则")
@@ -237,10 +339,14 @@ class WindowContractTest(GuiTestBase):
             with self.subTest(sequence=sequence):
                 self.assertTrue(self.root.bind(sequence), msg="未绑定快捷键 %s" % sequence)
         # 第 4 节 #15：Esc 无操作（不绑定任何处理）。
+        # Section 4 #15: Esc is a no-op (bound to nothing).
         self.assertEqual("", self.root.bind("<Escape>"))
 
     def test_count_checkboxes_gated_by_enable_count(self):
-        """v1.1.3（§6-29）：总开关关 → 5 个「应用计数」灰色禁用；开 → normal。"""
+        """v1.1.3（§6-29）：总开关关 → 5 个「应用计数」灰色禁用；开 → normal。
+        v1.1.3 (section 6-29): master switch off -> 5 apply-count boxes greyed/disabled; on ->
+        normal.
+        """
 
         def count_states():
             return {str(box.cget("state")) for box in self.app.count_checkboxes}
@@ -255,6 +361,7 @@ class WindowContractTest(GuiTestBase):
         )
 
         # 灰色时点击不生效（恢复 v0 交互）
+        # Clicks while greyed do nothing (v0 interaction restored).
         self.app.count_checkboxes[0].invoke()
         self.assertFalse(
             self.app.count_prefix_var.get(), msg="disabled 勾选框点击后变量不应翻转"
@@ -279,9 +386,11 @@ class WindowContractTest(GuiTestBase):
                 self.skipTest("当前无窗口环境，无法测量真实控件宽度")
             col_old = self.app.preview_tree.column("原文件名", "width")
             col_new = self.app.preview_tree.column("新文件名", "width")
-            self.assertAlmostEqual(col_old, col_new, delta=1)  # 总宽为奇数时差 1px
+            self.assertAlmostEqual(col_old, col_new, delta=1)  # 总宽为奇数时差 1px / 1px off when total width is odd
             self.assertGreater(col_old, 325, msg="窗口放大后列宽应自适应（不应固定 325）")
             # 拖表头改列宽后，表体分割线必须跟随（且不盖表头拖拽区）
+            # After dragging a header to resize a column, body dividers must follow (without
+            # covering the header drag zone).
             tree = self.app.preview_tree
             sep = tree.column("原文件名", "width")
             tree.event_generate("<ButtonPress-1>", x=sep, y=10)
@@ -298,6 +407,7 @@ class WindowContractTest(GuiTestBase):
 
 # ===========================================================================
 # 预览区冒烟（#7 #8 #13）
+# Preview smoke (#7 #8 #13)
 # ===========================================================================
 class PreviewSmokeTest(GuiTestBase):
     def _install_files(self, *names, contents=None):
@@ -349,6 +459,8 @@ class PreviewSmokeTest(GuiTestBase):
         self.app.count_start_var.set("abc")
 
         # 总开关关闭：不启用计数，{n} 不替换，状态栏也不提示起始数字问题。
+        # Master switch off: counting disabled, {n} not substituted, status bar silent about
+        # start-number problems.
         self.assertFalse(self.app.enable_count_var.get())
         self.app._refresh_preview()
         self.assertNotIn("起始数字无效", self.app.status_var.get())
@@ -357,6 +469,7 @@ class PreviewSmokeTest(GuiTestBase):
         )
 
         # 总开关打开：非法输入按 1 处理并提示。
+        # Master switch on: invalid input treated as 1, with a prompt.
         self.app.enable_count_var.set(True)
         self.app._refresh_preview()
         status = self.app.status_var.get()
@@ -367,12 +480,15 @@ class PreviewSmokeTest(GuiTestBase):
         )
 
     def test_enable_count_toggle_updates_preview_immediately(self):
-        """v1.1.3（§6-29）：点击立即返回，预览由后台线程经队列异步回填。"""
+        """v1.1.3（§6-29）：点击立即返回，预览由后台线程经队列异步回填。
+        v1.1.3 (section 6-29): click returns immediately; preview backfills asynchronously via
+        background thread + queue.
+        """
         self._install_files("a.txt")
         self.app.prefix_var.set("{n}_")
         self.app.count_prefix_var.set(True)
         self.app.count_start_var.set("5")
-        self.app._refresh_preview()  # 同步建立基线（总开关默认关 → 字面量）
+        self.app._refresh_preview()  # 同步建立基线（总开关默认关 → 字面量） / synchronous baseline (master off by default -> literal)
         self.assertEqual([("a.txt", "{n}_a.txt")], self.row_values())
 
         enable_cb = self.enable_checkbox()
@@ -395,7 +511,10 @@ class PreviewSmokeTest(GuiTestBase):
         self.assertEqual([("a.txt", "{n}_a.txt")], self.row_values())
 
     def test_per_rule_checkbox_click_always_responds(self):
-        """§6-29：开总开关后 5 个可逐个勾选/取消；关总开关后 5 个禁用且点击无效。"""
+        """§6-29：开总开关后 5 个可逐个勾选/取消；关总开关后 5 个禁用且点击无效。
+        Section 6-29: master on -> 5 boxes individually checkable; master off -> 5 disabled,
+        clicks inert.
+        """
         self._install_files("a.txt")
         self.app.prefix_var.set("{n}_")
         self.app.count_start_var.set("5")
@@ -439,6 +558,7 @@ class PreviewSmokeTest(GuiTestBase):
         )
 
         # 关闭总开关 → 5 个禁用，点击不生效
+        # Master off -> 5 disabled, clicks inert
         enable_cb.invoke()
         self.root.update_idletasks()
         self.assertEqual({"disabled"}, {str(box.cget("state")) for box in boxes})
@@ -451,7 +571,10 @@ class PreviewSmokeTest(GuiTestBase):
                 )
 
     def test_master_switch_hint_lifecycle(self):
-        """§6-29 提示：关 + 有勾选 → 提示；开 → 提示消失且编号生效；关 → 提示回来。"""
+        """§6-29 提示：关 + 有勾选 → 提示；开 → 提示消失且编号生效；关 → 提示回来。
+        Section 6-29 hint: off + some checked -> hint; on -> hint gone, numbering live; off ->
+        hint back.
+        """
         self._install_files("a.txt")
         self.app.prefix_var.set("{n}_")
         self.app.count_start_var.set("5")
@@ -480,10 +603,13 @@ class PreviewSmokeTest(GuiTestBase):
         )
 
     def test_text_input_still_debounced(self):
-        """v1.1.3：80ms 防抖只保留给文本框输入；防抖后异步刷新且只渲染一次。"""
+        """v1.1.3：80ms 防抖只保留给文本框输入；防抖后异步刷新且只渲染一次。
+        v1.1.3: 80ms debounce kept only for text-field input; after debounce, async refresh
+        rendering once.
+        """
         self._install_files("a.txt")
         app = self.app
-        app._refresh_preview()  # 同步基线，避免初始化异步干扰
+        app._refresh_preview()  # 同步基线，避免初始化异步干扰 / synchronous baseline, avoiding init-async interference
         seq_before = app._preview_seq
         renders = []
         original_render = app._render_preview
@@ -501,9 +627,13 @@ class PreviewSmokeTest(GuiTestBase):
         self.assertEqual(seq_before + 1, app._preview_seq, msg="_preview_seq 应只 +1")
 
     # ---- 关键回归：点击处理必须立即返回（预览异步计算） ----
+    # Key regression: click handler must return immediately (preview computed async)
 
     def test_checkbox_click_handler_is_fast(self):
-        """大目录（3000 文件）下 c.invoke() 必须立即返回，且不得同步算预览。"""
+        """大目录（3000 文件）下 c.invoke() 必须立即返回，且不得同步算预览。
+        With a large directory (3000 files), c.invoke() must return immediately and must not
+        compute preview synchronously.
+        """
         self.app.files = [self.entry("f%04d.txt" % index) for index in range(3000)]
         self.app.prefix_var.set("{n}_")
         self.app.count_start_var.set("5")
@@ -538,7 +668,10 @@ class PreviewSmokeTest(GuiTestBase):
         )
 
     def test_async_result_lands_and_drops_stale(self):
-        """连续快速点击：只渲染最后一次规则的结果；_preview_seq 单调递增。"""
+        """连续快速点击：只渲染最后一次规则的结果；_preview_seq 单调递增。
+        Rapid repeated clicks: only the last rule's result renders; _preview_seq increases
+        monotonically.
+        """
         self._install_files("a.txt")
         app = self.app
         app.prefix_var.set("{n}_")
@@ -552,9 +685,9 @@ class PreviewSmokeTest(GuiTestBase):
             {"normal"}, {str(box.cget("state")) for box in app.count_checkboxes}
         )
 
-        boxes = app.count_checkboxes  # 顺序：前缀/后缀/插入/替换/位置
+        boxes = app.count_checkboxes  # 顺序：前缀/后缀/插入/替换/位置 / order: prefix/suffix/insert/replace/position
         seqs = []
-        for index in (0, 1, 3):  # 前缀 → 后缀 → 替换
+        for index in (0, 1, 3):  # 前缀 → 后缀 → 替换 / prefix -> suffix -> replace
             boxes[index].invoke()
             seqs.append(app._preview_seq)
         self.assertLess(seqs[0], seqs[1], msg="_preview_seq 应单调递增")
@@ -570,9 +703,13 @@ class PreviewSmokeTest(GuiTestBase):
         self.assertEqual(seqs[-1], app._preview_seq)
 
     def test_post_to_ui_uses_queue_not_tk(self):
-        """_post_to_ui 只入队；主线程 _pump_ui_queue 消费后继续排下一轮轮询。"""
+        """_post_to_ui 只入队；主线程 _pump_ui_queue 消费后继续排下一轮轮询。
+        _post_to_ui only enqueues; main-thread _pump_ui_queue consumes and schedules the next
+        poll.
+        """
         app = self.app
         # 清掉 App 初始化时可能留下的队列项，保证只观察本次投递。
+        # Clear queue items possibly left from app init, so only this delivery is observed.
         while not app._ui_queue.empty():
             app._ui_queue.get_nowait()
         ran = []
@@ -590,7 +727,10 @@ class PreviewSmokeTest(GuiTestBase):
         )
 
     def test_worker_does_not_touch_tk(self):
-        """worker 只做纯计算 + 入队；Tk 变量快照与渲染都必须在主线程。"""
+        """worker 只做纯计算 + 入队；Tk 变量快照与渲染都必须在主线程。
+        Worker does pure computation + enqueue only; Tk variable snapshots and rendering must
+        stay on the main thread.
+        """
         self._install_files("a.txt")
         app = self.app
         app.prefix_var.set("{n}_")
@@ -638,6 +778,9 @@ class PreviewSmokeTest(GuiTestBase):
         """v1.1.1（用户反馈修正，契约 §2/§6-27）：「启用计数」是真正的总开关。
 
         关 → {n} 保持字面量；开 → 替换为计数；再关 → 立即恢复字面量。
+        v1.1.1 (user-feedback fix, contract sections 2/6-27): enable-count is a true master
+        switch. Off -> {n} stays literal; on -> replaced by the count; off again -> literal
+        restored immediately.
         """
         self._install_files("a.txt")
         self.app.prefix_var.set("{n}_")
@@ -660,7 +803,10 @@ class PreviewSmokeTest(GuiTestBase):
                          msg="再次关闭总开关应立即恢复字面量")
 
     def test_render_preview_batches_large_updates(self):
-        """大批量行变化分批渲染：首批立即、其余让出事件循环，点击不排队。"""
+        """大批量行变化分批渲染：首批立即、其余让出事件循环，点击不排队。
+        Large row changes render in batches: first batch immediately, rest yield to the event
+        loop; clicks never queue.
+        """
         entries = [self.entry("f%03d.txt" % index) for index in range(300)]
         self.app.files = entries
         self.app.suffix_var.set("_{n}")
@@ -672,12 +818,16 @@ class PreviewSmokeTest(GuiTestBase):
         rows = self.mod.generate_preview(entries, self.app._rule(), 1)
         self.app._render_preview(rows)
         # 首批已更新、末行尚未（分批中），主线程没有被 300 行占住
+        # First batch updated, last row not yet (batching in progress); main thread not held by
+        # 300 rows.
         self.assertEqual("f000_1.txt", self.row_values()[0][1])
         self.assertEqual("f299_{n}.txt", self.row_values()[299][1])
         self.assertTrue(self.pump_until(
             lambda: self.row_values()[299][1] == "f299_300.txt"),
             msg="分批渲染应最终更新全部行")
         # 内容不变时零更新：再次渲染同一批行不应改动表格
+        # Zero updates when content is unchanged: re-rendering the same rows must not touch the
+        # table.
         before = self.row_values()
         self.app._render_preview(rows)
         self.root.update()
@@ -699,7 +849,9 @@ class PreviewSmokeTest(GuiTestBase):
         self.assertIn("仅预览前 300 条", status)
 
     def test_debounce_coalesces_rapid_input(self):
-        """v1.1.3：连续文本输入合并为一次异步刷新，最终 rows 正确。"""
+        """v1.1.3：连续文本输入合并为一次异步刷新，最终 rows 正确。
+        v1.1.3: continuous text input coalesces into one async refresh; final rows correct.
+        """
         self.assertEqual(80, self.mod.PREVIEW_DEBOUNCE_MS)
         self._install_files("a.txt")
         app = self.app
@@ -769,6 +921,7 @@ class PreviewSmokeTest(GuiTestBase):
 
 # ===========================================================================
 # 导入流程（第 2 节 #4 / 第 4 节 #14 #18）
+# Import flow (section 2 #4 / section 4 #14 #18)
 # ===========================================================================
 class ImportFlowTest(GuiTestBase):
     def test_panel_on_main_thread_and_scan_import_async(self):
@@ -819,6 +972,7 @@ class ImportFlowTest(GuiTestBase):
 
 # ===========================================================================
 # 执行 / 撤销（第 4 节 #1 #2 #4 #5 #12）
+# Execute / undo (section 4 #1 #2 #4 #5 #12)
 # ===========================================================================
 class RenameUndoFlowTest(GuiTestBase):
     def setUp(self):
@@ -933,8 +1087,9 @@ class RenameUndoFlowTest(GuiTestBase):
         self.assertIn("没有可撤销的操作", self.message_text(self.info))
 
     # ---- A：撤销链式改名（BUG-1 最小 UI 复现） ----
+    # A: undo chained rename (BUG-1 minimal UI repro)
     def test_undo_chain_rename_restores_both_files_and_contents(self):
-        self._install("1.txt")           # content-0 = AAA? 用显式内容覆盖
+        self._install("1.txt")           # content-0 = AAA? 用显式内容覆盖 / content-0 = AAA? override with explicit content
         pathlib.Path(self.tmp, "1.txt").write_text("AAA", encoding="utf-8")
         pathlib.Path(self.tmp, "12.txt").write_text("BBB", encoding="utf-8")
         self.app.files = [self.entry("1.txt"), self.entry("12.txt")]
@@ -961,6 +1116,7 @@ class RenameUndoFlowTest(GuiTestBase):
         self.assertIn("已成功恢复 2 个文件", self.message_text(self.info))
 
     # ---- B：撤销互换改名（BUG-1） ----
+    # B: undo swapped rename (BUG-1)
     def test_undo_swap_rename_restores_contents(self):
         pathlib.Path(self.tmp, "a.txt").write_text("AAA", encoding="utf-8")
         pathlib.Path(self.tmp, "b.txt").write_text("BBB", encoding="utf-8")
@@ -986,6 +1142,8 @@ class RenameUndoFlowTest(GuiTestBase):
         self.assertEqual(0, len(self.app._undo_stack))
 
     # ---- E：撤销时旧路径被外部占用 → 拒绝覆盖、报错、保留撤销栈（BUG-9/§6-22） ----
+    # E: old path externally occupied at undo -> refuse overwrite, error, keep undo stack
+    # (BUG-9/section 6-22)
     def test_undo_refuses_to_overwrite_externally_occupied_old_path(self):
         self._install("one.txt")
         pathlib.Path(self.tmp, "one.txt").write_text("ORIG", encoding="utf-8")
@@ -995,6 +1153,7 @@ class RenameUndoFlowTest(GuiTestBase):
         self.assertEqual(1, len(self.app._undo_stack))
 
         # 外部在旧路径新建文件
+        # Externally create a file at the old path
         pathlib.Path(self.tmp, "one.txt").write_text("INTRUDER", encoding="utf-8")
         self.app.do_undo()
 
@@ -1019,6 +1178,7 @@ class RenameUndoFlowTest(GuiTestBase):
 
 # ===========================================================================
 # 第 4 节 #16：Tk 回调未捕获异常不再静默
+# Section 4 #16: uncaught Tk callback exceptions no longer silent
 # ===========================================================================
 class CallbackExceptionTest(GuiTestBase):
     def test_callback_exception_reports_to_stderr_and_dialog(self):
@@ -1034,7 +1194,9 @@ class CallbackExceptionTest(GuiTestBase):
         self.assertIn("boom", text)
 
     def test_callback_exception_with_stderr_none_does_not_crash(self):
-        """BUG-3：PyInstaller console=False 的 .app 里 sys.stderr 为 None。"""
+        """BUG-3：PyInstaller console=False 的 .app 里 sys.stderr 为 None。
+        BUG-3: in a PyInstaller console=False .app, sys.stderr is None.
+        """
         with mock.patch("sys.stderr", None):
             self.app._report_callback_exception(
                 RuntimeError, RuntimeError("boom-in-app"), None
@@ -1048,6 +1210,7 @@ class CallbackExceptionTest(GuiTestBase):
 
 # ===========================================================================
 # §6-26：冲突清单最多列 20 条，并注明剩余数量
+# Section 6-26: conflict list shows at most 20 entries, with the remaining count noted
 # ===========================================================================
 class ConflictDialogLimitTest(GuiTestBase):
     def test_conflict_dialog_lists_20_and_reports_remainder(self):

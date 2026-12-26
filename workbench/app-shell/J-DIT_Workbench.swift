@@ -1,10 +1,15 @@
 // J-DIT Workbench 原生壳（macOS）
+// J-DIT Workbench native shell (macOS)
 // ============================================================
 // 为什么需要这个壳：
 //   旧版 App 的可执行文件是一个 bash 脚本。脚本没有窗口、不会响应
 //   macOS 的 reopen 事件：关掉浏览器窗口后，脚本和后端服务还挂在
 //   Dock 里，点 Dock 图标只是激活旧进程、脚本不会重跑，于是打不开，
 //   只能强制退出。
+// Why this shell: the old app's executable was a bash script with no window and no reopen
+// handling. Closing the browser window left script and backend in the Dock; clicking the Dock icon
+// only activated the old process without re-running the script, so it never reopened and had to be
+// force-quit.
 //
 // 这个壳只管生命周期，界面仍在浏览器里打开（保住浏览器 localStorage
 // 里的项目数据、导出下载、文件夹选择等既有行为）：
@@ -13,9 +18,17 @@
 //   - 红色关闭按钮关掉浏览器窗口：App 留在 Dock（和普通 Mac App 一样）。
 //   - 点 Dock 图标 / 再次双击 App：reopen 事件重新打开浏览器页面。
 //   - Cmd+Q / Dock 右键「退出」：真正退出，并停掉后端释放 8765 端口。
+// The shell owns lifecycle only; UI still opens in the browser (preserving localStorage project
+// data, export downloads, folder picking). Launch: start the backend if not running, wait for
+// /ping, open the browser; if already running (e.g. left by an old shell), adopt it instead of
+// starting another. Red close button: app stays in Dock like a normal Mac app. Dock click /
+// double-click again: reopen event reopens the page. Cmd+Q / Dock Quit: truly quit and stop the
+// backend, freeing port 8765.
 //
 // 编译：swiftc -O -o J-DIT_Workbench J-DIT_Workbench.swift
 //       （由 workbench/重打包Workbench.command 自动完成）
+// Build: swiftc -O -o J-DIT_Workbench J-DIT_Workbench.swift (done automatically by the repack
+// .command)
 import AppKit
 import Foundation
 
@@ -26,10 +39,13 @@ let kPingURL = URL(string: "http://localhost:\(kPort)/ping")!
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var serverProcess: Process?
     /// 接管的旧后端进程 pid（不是本壳拉起的）；退出时同样停掉，避免僵尸占端口。
+    // Adopted legacy backend pid (not started by this shell); also stopped on quit so no zombie
+    // holds the port.
     private var adoptedPID: pid_t?
     private var starting = false
 
     // MARK: - 路径
+    // MARK: - Paths
     private var resourcesDir: URL {
         Bundle.main.resourceURL ?? Bundle.main.bundleURL
             .appendingPathComponent("Contents/Resources")
@@ -65,6 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - 后端探活
     /// /ping 返回 J-DIT 标识才算我们的后端在跑（兼容旧版无 app 字段）。
+    // MARK: - Backend liveness. /ping must return the J-DIT marker to count as our backend (legacy
+    // builds without the app field tolerated).
     private func pingOK() -> Bool {
         var request = URLRequest(url: kPingURL)
         request.timeoutInterval = 1
@@ -79,6 +97,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     as? [String: Any],
                   (json["status"] as? String) == "ok" else { return }
             // 新版带 app 标识；旧版只有 version/hash_algorithm，也认。
+            // New builds carry the app marker; legacy ones only version/hash_algorithm. Both
+            // accepted.
             if let app = json["app"] as? String {
                 ok = (app == "j-dit-workbench")
             } else {
@@ -90,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 找到占用 8765 的进程 pid（接管旧壳留下的后端时用）。
+    // Find the pid holding port 8765 (when adopting a backend left by an old shell).
     private func pidOnPort() -> pid_t? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
@@ -111,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - 启动 / 重开
+    // MARK: - Launch / reopen
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
         log("APP_START")
@@ -118,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 点 Dock 图标、或 App 已在运行时再次双击：重新打开页面。
+    // Dock click, or double-click while already running: reopen the page.
     func applicationShouldHandleReopen(
         _ sender: NSApplication, hasVisibleWindows flag: Bool
     ) -> Bool {
@@ -135,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             if self.pingOK() {
                 // 后端已在跑：可能是本壳拉起的，也可能是旧壳留下的。
+                // Backend already running: started by this shell, or left by an old one.
                 if self.serverProcess == nil, self.adoptedPID == nil {
                     self.adoptedPID = self.pidOnPort()
                     self.log("SERVER_ADOPTED pid=\(self.adoptedPID ?? -1)")
@@ -147,8 +171,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 atPath: self.serverExecutable.path) else {
                 self.log("SERVER_NOT_FOUND \(self.serverExecutable.path)")
                 self.showAlert(
-                    "J-DIT Workbench 启动失败",
-                    "找不到后端程序，请双击 workbench 文件夹里的「重打包Workbench.command」重新打包。")
+                    "J-DIT Workbench 启动失败 / failed to start",
+                    "找不到后端程序，请双击 workbench 文件夹里的「重打包Workbench.command」重新打包。\nBackend program not found; double-click the repack .command in the workbench folder to rebuild.")
                 return
             }
 
@@ -156,7 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             process.executableURL = self.serverExecutable
             var env = ProcessInfo.processInfo.environment
             env["J_DIT_HTML_FILE"] = self.htmlFile.path
-            env["J_DIT_NO_BROWSER"] = "1"  // 浏览器由壳打开，避免开两个标签
+            env["J_DIT_NO_BROWSER"] = "1"  // 浏览器由壳打开，避免开两个标签 / Browser opened by the shell, avoiding two tabs.
             process.environment = env
             if let handle = try? FileHandle(forWritingTo: self.logFile) {
                 handle.seekToEndOfFile()
@@ -167,14 +191,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try process.run()
             } catch {
                 self.log("SERVER_LAUNCH_FAILED \(error)")
-                self.showAlert("J-DIT Workbench 启动失败",
-                               "后端程序无法启动。日志位置：\(self.logFile.path)")
+                self.showAlert("J-DIT Workbench 启动失败 / failed to start",
+                               "后端程序无法启动。日志位置：\(self.logFile.path)\nBackend program could not start. Log: \(self.logFile.path)")
                 return
             }
             self.serverProcess = process
             self.log("SERVER_PID=\(process.processIdentifier)")
 
             // 等后端就绪（最多约 10 秒）
+            // Wait for the backend (about 10s max).
             for _ in 0..<100 {
                 if self.pingOK() {
                     self.log("SERVER_READY")
@@ -187,8 +212,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.log("SERVER_FAILED")
             if process.isRunning { process.terminate() }
             self.serverProcess = nil
-            self.showAlert("J-DIT Workbench 启动失败",
-                           "后端服务未能正常启动。日志位置：\(self.logFile.path)")
+            self.showAlert("J-DIT Workbench 启动失败 / failed to start",
+                           "后端服务未能正常启动。日志位置：\(self.logFile.path)\nBackend service did not start properly. Log: \(self.logFile.path)")
         }
     }
 
@@ -205,12 +230,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.messageText = title
             alert.informativeText = message
             alert.alertStyle = .warning
-            alert.addButton(withTitle: "好")
+            alert.addButton(withTitle: "好 / OK")
             alert.runModal()
         }
     }
 
     // MARK: - 退出：停后端、释放端口
+    // MARK: - Quit: stop backend, free the port
     func applicationShouldTerminate(
         _ sender: NSApplication
     ) -> NSApplication.TerminateReply {
@@ -221,7 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func stopServer() {
         if let process = serverProcess, process.isRunning {
-            process.terminate()  // SIGTERM，后端随即退出释放端口
+            process.terminate()  // SIGTERM，后端随即退出释放端口 / SIGTERM; backend exits and frees the port.
             let deadline = Date().addingTimeInterval(3)
             while process.isRunning && Date() < deadline {
                 Thread.sleep(forTimeInterval: 0.05)
@@ -247,6 +273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - 菜单（Cmd+Q 等标准行为）
+    // MARK: - Menu (standard behavior incl. Cmd+Q)
     private func buildMenu() {
         let mainMenu = NSMenu()
 
@@ -254,15 +281,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(appItem)
         let appMenu = NSMenu()
         appItem.submenu = appMenu
-        appMenu.addItem(withTitle: "关于 J-DIT Workbench",
+        appMenu.addItem(withTitle: "关于 / About J-DIT Workbench",
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                         keyEquivalent: "")
         appMenu.addItem(NSMenuItem.separator())
-        appMenu.addItem(withTitle: "隐藏 J-DIT Workbench",
+        appMenu.addItem(withTitle: "隐藏 / Hide J-DIT Workbench",
                         action: #selector(NSApplication.hide(_:)),
                         keyEquivalent: "h")
         appMenu.addItem(NSMenuItem.separator())
-        appMenu.addItem(withTitle: "退出 J-DIT Workbench",
+        appMenu.addItem(withTitle: "退出 / Quit J-DIT Workbench",
                         action: #selector(NSApplication.terminate(_:)),
                         keyEquivalent: "q")
 

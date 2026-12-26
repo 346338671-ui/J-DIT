@@ -6,6 +6,11 @@
 - 隐藏 file input 必须带 onchange
 - 初始化必须填充导入/清除下拉（2026-12-20 导入/清除点开是空的根因）
 - 批量编辑/导出面板首次点击必须能打开（toggle 不能拿 '' 当可见）
+Workbench UI entry static audit: guard against 'clicked, nothing happened' regressions. Every
+on* handler's function must be defined; every getElementById('...') id must exist (static or
+dynamically created); hidden file inputs must carry onchange; init must populate import/clear
+dropdowns (root cause of empty import/clear menus, 2026-12-20); batch-edit/export panels must
+open on first click (toggle must not treat '' as visible).
 """
 import collections
 import pathlib
@@ -48,23 +53,30 @@ for tag in file_inputs:
     assert 'onchange=' in tag, f'file input without onchange (选了文件没反应): {tag}'
 
 # 初始化段必须填充工具栏下拉并刷新导出按钮状态
+# Init section must populate toolbar dropdowns and refresh export-button state.
 init = html.split('// ============ 初始化 ============', 1)[1].split('// 检查是否可以导入', 1)[0]
 assert 'updateToolbarMenusForCurrentModule()' in init, \
     'init must populate import/clear dropdowns, else first open shows empty menu'
 assert 'updateExportBtnState()' in init, 'init must refresh export button state'
 
 # toggle 首次点击：面板靠 CSS display:none 隐藏，style.display 初始为 ''，不能当可见
+# Toggle first click: panels hide via CSS display:none with style.display initially ''; that is
+# not visible.
 assert "panel.style.display === 'flex' ? 'none' : 'flex'" in html, \
     'toggleBatchEdit must treat only flex as visible (first click opens)'
 assert "const isVisible = panel.style.display === 'block';" in html, \
     'toggleExportPanel must treat only block as visible (first click opens)'
 
 # 导入子项先查层级再开文件选择器，拦截提示立刻可见
+# Import subitems check hierarchy before opening the file picker; blocking hints visible
+# immediately.
 assert "guardImportFile('scriptFile')" in html
 assert "guardImportFile('cameraFile')" in html
 assert "guardImportFile('miToolbarFileInput')" in html
 
 # 面板拖拽：左右栏最小宽度 + 右栏手柄在左边缘 + 拖拽钳制保中间区
+# Panel dragging: left/right min widths + right handle on its left edge + drag clamping preserves
+# the center.
 assert '#leftPanel { width: 240px; min-width: 190px; max-width: 420px;' in html
 assert '#rightPanel { width: 320px; min-width: 240px; max-width: 520px;' in html
 assert '#miLeftPanel { width: 240px; min-width: 190px; max-width: 420px;' in html
@@ -74,6 +86,8 @@ assert 'function clampPanelWidth(' in html and 'initOnePanelDrag(' in html
 assert 'Math.max(120, Math.min(500, e.clientX))' not in html, 'old drag clamp let left panel crush to 120px'
 
 # 详情残留：updateUI/renderMiResults 必须同步详情（切空文件夹/清除/删除后不残留）
+# Detail residue: updateUI/renderMiResults must sync detail (no residue after switching to empty
+# folder / clear / delete).
 update_ui = html.split('function updateUI() {', 1)[1].split('function formatOkNg', 1)[0]
 assert update_ui.count('updateDetailPanel()') >= 2, 'updateUI empty+normal paths must sync detail'
 render_mi = html.split('function renderMiResults() {', 1)[1].split('let miSort', 1)[0]
@@ -81,6 +95,8 @@ assert render_mi.count('updateMiDetail()') >= 2, 'renderMiResults empty+normal p
 
 
 # 折叠后展开按钮：width:0 时按钮定位必须翻朝窗口内侧（否则被推出屏幕点不回来），且整栏内容收干净
+# Expand button after collapse: at width:0 it must flip to face inside the window (else pushed
+# off-screen, unclickable), and the whole column's content must tuck away cleanly.
 assert '#leftPanel.collapsed .panel-collapse-btn, #miLeftPanel.collapsed .panel-collapse-btn { right: auto; left: 0;' in html, \
     'collapsed left panels must pin expand button to left edge inside viewport'
 assert '#rightPanel.collapsed .panel-collapse-btn, #miRightPanel.collapsed .panel-collapse-btn { left: auto !important; right: 0 !important;' in html, \
@@ -92,6 +108,8 @@ for btn in ('leftCollapseBtn', 'rightCollapseBtn', 'miLeftCollapseBtn', 'miRight
 
 
 # 菜单/按钮质感（2026-12-21）：令牌、按下态、毛玻璃菜单、胶囊 tab、减弱动效、菜单键盘
+# Menu/button finish (2026-12-21): tokens, pressed states, frosted-glass menus, capsule tabs,
+# reduced motion, menu keyboard.
 for token in ('--accent:', '--glass:', '--hairline:', '--r-menu:'):
     assert token in html, f'missing design token {token}'
 assert '.btn:active' in html and 'scale(0.97)' in html, 'buttons need pointer-down press feedback'
@@ -103,6 +121,8 @@ assert "e.key !== 'ArrowDown'" in html, 'menu keyboard navigation missing'
 assert 'class="btn btn-primary" id="exportBtn"' in html, 'export is the primary action'
 
 # 菜单可读性（2026-12-21 Jamie 截图：导入菜单被 tab/项目栏盖住、文字透出）
+# Menu readability (2026-12-21, Jamie screenshot: import menu covered by tab/project bar, text
+# showing through)
 assert '--glass: rgba(40,40,48,0.94)' in html, 'menu glass must be opaque enough that text below does not show through'
 assert '--z-toolbar: 900' in html and '--z-context: 1200' in html and '--z-dialog: 2000' in html and '--z-toast: 3000' in html, \
     'layer order tokens missing: batch < toolbar/menu < context < dialog < toast'
@@ -113,6 +133,8 @@ assert 'z-index: var(--z-context);' in html, 'dropdown/context menus must use co
 assert 'z-index: 9999' not in html, 'no stray topmost z-index above toast layer'
 
 # 菜单可读性（2026-12-21 Jamie 截图：导入菜单被 tab/项目栏盖住、文字透出）
+# Menu readability (2026-12-21, Jamie screenshot: import menu covered by tab/project bar, text
+# showing through)
 assert '--glass: rgba(40,40,48,0.94)' in html, 'menu glass must be opaque enough that text below does not show through'
 assert '--z-toolbar: 900' in html and '--z-context: 1200' in html and '--z-dialog: 2000' in html and '--z-toast: 3000' in html, \
     'layer order tokens missing: batch < toolbar/menu < context < dialog < toast'
@@ -123,6 +145,8 @@ assert 'z-index: var(--z-context);' in html, 'dropdown/context menus must use co
 assert 'z-index: 9999' not in html, 'no stray topmost z-index above toast layer'
 
 # 成绩颜色定版（2026-12-21 Jamie）：NG 红 / OK·KP 绿 / KEEP 黄，组合双色拼接
+# Grade colors settled (2026-12-21, Jamie): NG red / OK-KP green / KEEP yellow, combos split
+# two-tone.
 assert '--keep:' in html and '.label-red { background: var(--rec' in html
 assert '.label-green { background: var(--ok' in html
 assert '.label-yellow { background: var(--keep' in html
@@ -133,6 +157,8 @@ assert 'seg-ng' in html and 'seg-ok' in html and 'seg-keep' in html, 'combo grad
 
 
 # 显示设置缩放（2026-12-21 Jamie 录屏：右下角拖拽动画奇怪+边框太弱）
+# Display-settings scaling (2026-12-21, Jamie recording: odd bottom-right drag animation + border
+# too weak)
 assert 'resize: vertical' not in html.split('#displaySettingsPanel {')[1].split('}')[0], \
     'native CSS resize only stretches height and repaints glass with ghosting; use custom grip'
 assert 'id="displaySettingsResizeHandle"' in html and '.resize-handle { display: none; }' not in html, \
@@ -148,6 +174,8 @@ print(f'WORKBENCH STATIC AUDIT PASSED handlers={len(handlers)} '
       f'file_inputs={len(file_inputs)}')
 
 # Dribbble 前三组合（2026-12-21 Jamie 拍板）：菜单内嵌行/键帽、详情分组、浮层近黑、胶囊蓝选中
+# Dribbble top-three combo (2026-12-21, Jamie's call): in-menu rows/keycaps, grouped detail,
+# near-black overlays, capsule-blue selection.
 html2 = (ROOT / 'workbench' / 'J-DIT_Workbench.html').read_text(encoding='utf-8')
 assert '.menu-keycap {' in html2 and 'inset 0 1px 0 rgba(255,255,255,0.22)' in html2, 'keycap needs top highlight + bottom shadow'
 assert 'min-height: 32px; padding: 5px 10px' in html2, 'menu rows compact but keep 32px hit area'
@@ -160,6 +188,8 @@ assert html2.count('menu-keycap">Esc') == 2, 'Esc keycap only where Esc really c
 print('DRIBBBLE COMBO AUDIT PASSED')
 
 # 分隔条拖拽（2026-12-21 Jamie 录屏：校验左栏与比对结果之间拖不动——原先根本没手柄、宽度写死）
+# Divider dragging (2026-12-21, Jamie recording: divider between verify left column and compare
+# results would not drag - no handle existed, width was hardcoded)
 html3 = (ROOT / 'workbench' / 'J-DIT_Workbench.html').read_text(encoding='utf-8')
 assert 'id="dvDragHandle"' in html3 and 'id="dvLeftPanel"' in html3, 'verify module needs a drag handle on its left panel'
 assert ".dv-left { width: 340px; min-width: 240px; max-width: 560px; position: relative;" in html3, \

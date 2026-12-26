@@ -1,4 +1,8 @@
 # -*- mode: python ; coding: utf-8 -*-
+# PyInstaller spec：Workbench 本地校验服务后端（verify_server.py）。
+# 由 workbench/重打包Workbench.command 在 workbench/ 目录内运行打包。
+# PyInstaller spec: Workbench local verification backend (verify_server.py),
+# built by workbench/重打包Workbench.command from inside workbench/.
 
 
 a = Analysis(

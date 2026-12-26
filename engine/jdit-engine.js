@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // J-DIT 合并引擎：直接加载 Workbench HTML 里的解析/合并逻辑（单一事实源），无界面运行。
+// J-DIT merge engine: loads the parsing/merging logic straight from the Workbench HTML (single
+// source of truth), runs headless.
 const fs = require('fs');
 const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
@@ -18,13 +20,13 @@ function loadEngine() {
 }
 function rowsOf(file) {
   const ext = path.extname(file).toLowerCase();
-  if (!['.csv', '.tsv', '.xlsx', '.xls', '.xlsm', '.ods'].includes(ext)) throw new Error('不支持直接读取 ' + (ext || '无扩展名') + ' 文件：' + path.basename(file) + '。场记单/摄影单请先转成 CSV/XLSX（手写扫描 PDF 需先转录），不要把 PDF 当表格传入。');
+  if (!['.csv', '.tsv', '.xlsx', '.xls', '.xlsm', '.ods'].includes(ext)) throw new Error('不支持直接读取 ' + (ext || '无扩展名') + ' 文件：' + path.basename(file) + '。场记单/摄影单请先转成 CSV/XLSX（手写扫描 PDF 需先转录），不要把 PDF 当表格传入。 / Cannot read ' + (ext || 'extensionless') + ' files directly: ' + path.basename(file) + '. Convert script/camera sheets to CSV/XLSX first (handwritten scanned PDFs must be transcribed); do not pass a PDF as a table.');
   const wb = XLSX.read(fs.readFileSync(file)); const ws = wb.Sheets[wb.SheetNames[0]];
   const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-  if (!rows.length) throw new Error('文件里没有读到任何行：' + path.basename(file));
+  if (!rows.length) throw new Error('文件里没有读到任何行：' + path.basename(file) + ' / No rows read from file: ' + path.basename(file));
   return rows;
 }
-function requireRecords(records, file, label) { if (!records.length) throw new Error(label + '没有解析出任何记录：' + path.basename(file) + '（检查表头列名/列映射）'); return records; }
+function requireRecords(records, file, label) { if (!records.length) throw new Error(label + '没有解析出任何记录：' + path.basename(file) + '（检查表头列名/列映射）/ No records parsed from ' + label + ': ' + path.basename(file) + ' (check header names / column mapping)'); return records; }
 function toCSV(records) {
   const cols = ['status','scene','shot','take','filename','reel','clip','cameraLabel','okNg','comment','notes','lens','iso','tStop','fps','colorTemperature','zoom','mismatchDesc','JD-ID'];
   const esc = v => { v = v === undefined || v === null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
@@ -45,7 +47,7 @@ if (require.main === module) {
   const args = process.argv.slice(2);
   const get = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
   if (args[0] === 'merge') console.log(JSON.stringify(mergeFiles(get('--script'), get('--camera'), get('--out')), null, 2));
-  else console.log('用法: node jdit-engine.js merge --script 场记单.xlsx --camera 摄影单.csv --out 合并结果.csv');
+  else console.log('用法 / Usage: node jdit-engine.js merge --script <script-sheet.xlsx> --camera <camera-sheet.csv> --out <merged.csv>');
 }
 module.exports = { mergeFiles, rowsOf, loadEngine };
 const crypto = require('crypto');
@@ -54,12 +56,12 @@ async function materialIndex(csvFiles, outXlsx) {
   eng.miState.files = csvFiles.map(f => ({ name: path.basename(f), text: async () => fs.readFileSync(f, 'utf8') }));
   eng.miState.parsedData = [];
   for (const f of eng.miState.files) eng.miState.parsedData.push(await eng.parseMaterialCSV(f));
-  eng.miState.rows = []; eng.miState.parsedData.forEach(d => eng.miState.rows.push(...d.rows)); if (!eng.miState.rows.length) throw new Error('Silverstack CSV 没有解析出任何素材行（检查文件是否为 Silverstack 导出 CSV）'); eng.rebuildMiColumnDefs();
+  eng.miState.rows = []; eng.miState.parsedData.forEach(d => eng.miState.rows.push(...d.rows)); if (!eng.miState.rows.length) throw new Error('Silverstack CSV 没有解析出任何素材行（检查文件是否为 Silverstack 导出 CSV）/ No material rows parsed from the Silverstack CSV (check the file is a Silverstack export CSV)'); eng.rebuildMiColumnDefs();
   eng.miState.aggregated = eng.aggregateMiRows();
   let captured = null;
   eng.setDownloadCapture((bytes, filename) => { captured = { bytes, filename }; });
   eng.exportMaterialIndexXLSXFrom(eng.miState.aggregated, path.basename(outXlsx));
-  if (!captured) throw new Error('导出失败：没有生成文件');
+  if (!captured) throw new Error('导出失败：没有生成文件 / Export failed: no file was generated');
   fs.writeFileSync(outXlsx, Buffer.from(captured.bytes));
   return { files: csvFiles.length, clips: eng.miState.rows.length, groups: eng.miState.aggregated.length, conflicts: eng.detectAssetIdConflicts(eng.miState.rows).map(c => ({ jd_id: c.jdId, desc: c.desc, fields: c.fields })), out: outXlsx };
 }
@@ -108,25 +110,31 @@ function silverstackExport(scriptFile, cameraFile, outFile, shootingDate, colMap
 module.exports.silverstackExport = silverstackExport;
 
 // ===== CLI 增量（CLI 用；不改变上面 4 个 MCP 工具行为） =====
+// CLI additions (for the CLI; do not change the 4 MCP tools above)
 const SCRIPT_FIELDS = {
   scene: ['scene', 'scenes', '场', '景'], shot: ['shot', '镜'], take: ['take', '次', '条'],
   filename: ['filename', 'file', '文件名', 'filenamebase', 'clipname', 'clip name', '硬盘号/文件号', '硬盘号', '文件号', '素材号', '素材编号'],
   reel: ['reel', 'reel number', 'reelnumber', '卷号'], clip: ['clip', 'clip number', 'clipnumber', '条号'],
-  cameraLabel: ['camera label', 'cameralabel', '机位', '机位号', 'camera letter', 'cameraletter'],
-  comment: ['comment', 'content', '内容', 'description'], notes: ['notes', 'note', '备注', 'remark'],
-  label: ['ok', 'ng', 'label', 'ok/ng', 'status', '结果', '成绩', 'circled'], tags: ['tag', 'tags', '标签'],
+  cameraLabel: ['camera label', 'cameralabel', '机位', '机位号', 'camera letter', 'cameraletter', 'camera'],
+  comment: ['comment', 'content', '内容', 'description'], notes: ['notes', 'note', '备注', 'remark', 'remarks'],
+  label: ['ok', 'ng', 'label', 'ok/ng', 'status', '结果', '成绩', 'circled', 'rating', 'grade'], tags: ['tag', 'tags', '标签'],
+  shotSize: ['shot size', '景别', 'shotsize'], atmosphere: ['int/ext', 'day/night', 'atmosphere', '气氛', '日/夜'],
 };
 const CAMERA_FIELDS = {
   filename: ['filename', 'file', '文件名', 'filenamebase', 'filename base', 'clipname', 'clip name', '卷文件号'],
   scene: ['scene', 'scenes', '场', '景'], shot: ['shot', '镜'], take: ['take', '次', '条'],
-  clip: ['clip', 'clip number', '条号', 'clipname', 'clip name'], reel: ['reel', 'reel name', '卷号'],
-  cameraName: ['camera', 'camera name', 'cameraname', '摄影机'],
+  clip: ['clip', 'clip number', 'clip no', '条号'], reel: ['reel', 'reel name', '卷号'],
+  cameraName: ['camera', 'camera name', 'cameraname', '摄影机', 'camera id'],
   cameraLabel: ['camera letter', 'cameraletter', '机位', 'cam'],
   lens: ['lens type', 'lenstype', '镜头类型', 'lens', '镜头'], iso: ['iso', 'ei', 'sensitivity', '感光度'],
+  zoom: ['focal length', 'focallength', '焦段', 'zoom'],
+  colorTemperature: ['color temp', 'colortemp', 'colorTemperature', '色温', 'temperature', 'white balance', 'whitebalance', 'kelvin', 'wb'],
+  shutterAngle: ['shutter angle', 'shutterangle', 'shutter', '快门角度', '快门'],
   tStop: ['t stop', 'tstop', 'stop', 't光圈', '光圈', '光孔', 'aperture', 'iris'],
   fps: ['fps', 'frame rate', 'framerate', '帧速', '帧率'],
-  notes: ['notes', 'note', 'cameraTakeNotes', '备注', 'remark'],
-  label: ['ok', 'ng', 'label', 'ok/ng', 'status', 'tags', '结果'],
+  filters: ['filter', 'filters', 'nd', '内置nd', '滤色片'],
+  notes: ['notes', 'note', 'cameraTakeNotes', '备注', 'remark', 'remarks'],
+  label: ['ok', 'ng', 'label', 'ok/ng', 'status', 'tags', '结果', 'rating', 'grade'],
 };
 function inspectSheet(file, typeHint, colMap) {
   const eng = loadEngine();
@@ -154,9 +162,9 @@ function inspectSheet(file, typeHint, colMap) {
   try { cameraCount = eng.parseCameraCSV(rows.map(r => r.slice()), kind === 'camera' ? colMap : undefined).length; } catch (e) { if (!parseError) parseError = String(e.message || e); }
   const records = kind === 'camera' ? cameraCount : scriptCount;
   const warnings = [];
-  if (!recognized.filename) warnings.push('未识别到文件名列（filename）');
-  if (!recognized.scene) warnings.push('未识别到场号列（scene）');
-  if (records === 0) warnings.push('按' + (kind === 'camera' ? '摄影单' : '场记单') + '解析出 0 条记录，检查表头/列映射');
+  if (!recognized.filename) warnings.push('未识别到文件名列（filename）/ Filename column not recognized (filename)');
+  if (!recognized.scene) warnings.push('未识别到场号列（scene）/ Scene column not recognized (scene)');
+  if (records === 0) warnings.push('按' + (kind === 'camera' ? '摄影单' : '场记单') + '解析出 0 条记录，检查表头/列映射 / Parsed 0 records as ' + kind + '; check header / column mapping');
   return {
     file, format: path.extname(file).toLowerCase().replace('.', ''), kind,
     rows: rows.length, header_row: headerIdx, header, recognized, unrecognized,
@@ -177,7 +185,7 @@ async function loadMaterialRows(csvFiles) {
     parsed.headers.forEach(h => { if (!headers.includes(h)) headers.push(h); });
     parsed.rows.forEach(r => rows.push(r));
   }
-  if (!rows.length) throw new Error('Silverstack CSV 没有解析出任何素材行（检查文件是否为 Silverstack 导出 CSV）');
+  if (!rows.length) throw new Error('Silverstack CSV 没有解析出任何素材行（检查文件是否为 Silverstack 导出 CSV）/ No material rows parsed from the Silverstack CSV (check the file is a Silverstack export CSV)');
   return { eng, rows, headers };
 }
 async function materialRows(csvFiles) {
@@ -185,7 +193,7 @@ async function materialRows(csvFiles) {
   return { files: csvFiles.length, clips: rows.length, headers, rows, conflicts: eng.detectAssetIdConflicts(rows).map(c => ({ jd_id: c.jdId, desc: c.desc, fields: c.fields })) };
 }
 function materialExportRows(rows, outXlsx) {
-  if (!rows || !rows.length) throw new Error('状态库里没有素材行，先 material append');
+  if (!rows || !rows.length) throw new Error('状态库里没有素材行，先 material append / No material rows in the store; run material append first');
   const eng = loadEngine();
   const skip = new Set(['id', 'jdId', 'fileName', 'date', 'day', 'folder', 'reelName', 'isSound', 'gb']);
   const headers = [];
@@ -196,7 +204,7 @@ function materialExportRows(rows, outXlsx) {
   eng.miState.aggregated = eng.aggregateMiRows();
   const box = captureDownload(eng);
   eng.exportMaterialIndexXLSXFrom(eng.miState.aggregated, path.basename(outXlsx));
-  if (!box.captured) throw new Error('导出失败：没有生成文件');
+  if (!box.captured) throw new Error('导出失败：没有生成文件 / Export failed: no file was generated');
   fs.writeFileSync(outXlsx, Buffer.from(box.captured.content));
   return { clips: rows.length, groups: eng.miState.aggregated.length, out: outXlsx };
 }
@@ -208,17 +216,17 @@ async function exportOkListFromCsv(csvFiles, outFile) {
   eng.miState.rows = rows;
   const box = captureDownload(eng);
   eng.exportOkList();
-  if (!box.captured) throw new Error('没有找到 Label/Tags 为 OK/KP/KEEP 的条目，未生成 OK 清单');
+  if (!box.captured) throw new Error('没有找到 Label/Tags 为 OK/KP/KEEP 的条目，未生成 OK 清单 / No items with Label/Tags OK/KP/KEEP found; OK list not generated');
   fs.writeFileSync(outFile, box.captured.content);
   return { rows: countCsvLines(box.captured.content) - 1, source_rows: rows.length, conflicts: eng.detectAssetIdConflicts(rows).map(c => ({ jd_id: c.jdId, desc: c.desc, fields: c.fields })), out: outFile, suggested_name: box.captured.filename };
 }
 function mergedRecordsFromCsv(file) {
   const rows = rowsOf(file);
-  if (rows.length < 2) throw new Error('合并 CSV 没有数据行：' + path.basename(file));
+  if (rows.length < 2) throw new Error('合并 CSV 没有数据行：' + path.basename(file) + ' / Merged CSV has no data rows: ' + path.basename(file));
   const header = rows[0].map(h => String(h || '').trim());
   const need = ['status', 'scene', 'shot', 'take', 'filename'];
   const missing = need.filter(c => !header.includes(c));
-  if (missing.length) throw new Error('不是 jdit sheets merge 的合并 CSV，缺列：' + missing.join(', '));
+  if (missing.length) throw new Error('不是 jdit sheets merge 的合并 CSV，缺列：' + missing.join(', ') + ' / Not a merged CSV from jdit sheets merge; missing columns: ' + missing.join(', '));
   return rows.slice(1).filter(r => r.some(c => String(c || '').trim())).map(r => {
     const o = {}; header.forEach((h, i) => { o[h] = r[i] === undefined ? '' : String(r[i]); }); return o;
   });
@@ -236,14 +244,14 @@ function exportOkListFromMerged(mergedFile, outFile) {
   }));
   const box = captureDownload(eng);
   eng.exportOkList();
-  if (!box.captured) throw new Error('合并结果里没有 OK/KP/KEEP 条目，未生成 OK 清单');
+  if (!box.captured) throw new Error('合并结果里没有 OK/KP/KEEP 条目，未生成 OK 清单 / No OK/KP/KEEP items in the merged result; OK list not generated');
   fs.writeFileSync(outFile, box.captured.content);
   return { rows: countCsvLines(box.captured.content) - 1, source_rows: merged.length, conflicts: eng.detectAssetIdConflicts(eng.miState.rows).map(c => ({ jd_id: c.jdId, desc: c.desc, fields: c.fields })), out: outFile, suggested_name: box.captured.filename };
 }
 function exportDrylabFromMerged(mergedFile, outFile, includeScript, includeCamera) {
   const eng = loadEngine();
   const merged = mergedRecordsFromCsv(mergedFile);
-  if (!merged.length) throw new Error('合并 CSV 没有数据行，未生成 Drylab CSV');
+  if (!merged.length) throw new Error('合并 CSV 没有数据行，未生成 Drylab CSV / Merged CSV has no data rows; Drylab CSV not generated');
   const records = merged.map(r => ({
     cameraLetter: r.cameraLabel || '', cameraName: r.cameraName || '',
     cameraStart: r.cameraStart || '', actionStart: r.actionStart || '', actionEnd: r.actionEnd || '',
@@ -255,7 +263,7 @@ function exportDrylabFromMerged(mergedFile, outFile, includeScript, includeCamer
   }));
   const box = captureDownload(eng);
   eng.exportDrylabCSV(records, path.basename(outFile), includeScript !== false, includeCamera !== false);
-  if (!box.captured) throw new Error('Drylab 导出失败：没有生成文件');
+  if (!box.captured) throw new Error('Drylab 导出失败：没有生成文件 / Drylab export failed: no file was generated');
   fs.writeFileSync(outFile, box.captured.content);
   return { rows: records.length, out: outFile };
 }
@@ -269,7 +277,7 @@ module.exports.exportDrylabFromMerged = exportDrylabFromMerged;
 function checkParamsFromMerged(mergedFile, thresholds) {
   const eng = loadEngine();
   const merged = mergedRecordsFromCsv(mergedFile);
-  if (!merged.length) throw new Error('合并 CSV 没有数据行');
+  if (!merged.length) throw new Error('合并 CSV 没有数据行 / Merged CSV has no data rows');
   const records = merged.map(r => ({
     jdId: r['JD-ID'] || r.jdId || '', clip: r.clip || '', filename: r.filename || '',
     scene: r.scene || '', shot: r.shot || '', take: r.take || '', reel: r.reel || '',

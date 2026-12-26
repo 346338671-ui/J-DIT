@@ -31,7 +31,7 @@ Claude Desktop / Cursor / Qoder / Trae 等：在 MCP 设置里添加 stdio serve
 
 ## CLI 入口
 
-同一套能力也有命令行版（50 条命令，含场记 inspect/列映射/OK 清单、素材检索表累积与搜索、校验 scan/hash/MHL、Analyzer、备份恢复）：
+同一套能力也有命令行版（51 条命令，含场记 inspect/列映射/OK 清单、素材检索表累积与搜索、校验 scan/hash/MHL、Analyzer、备份恢复）：
 
 ```bash
 ./jdit doctor          # 自检

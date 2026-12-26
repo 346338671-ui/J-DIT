@@ -4,6 +4,10 @@
 规范：jdit-asset-v1|<拍摄日或空>|<卷号大写去空格>|<normalizeClip(Clip)>
 FNV-1a 64 UTF-8 → JD1-<16 位小写十六进制>。JS（Workbench/engine）与
 Python（CLI）两边实现同一规范，向量两边都测。
+Stable internal ID regression: vectors, conflicts, legacy backfill, CLI accumulation updates.
+Spec: jdit-asset-v1|<shooting day or empty>|<reel uppercased, spaces
+stripped>|<normalizeClip(Clip)>, FNV-1a 64 UTF-8 -> JD1-<16 lowercase hex>. JS
+(Workbench/engine) and Python (CLI) implement the same spec; vectors tested on both sides.
 """
 import importlib.util
 import json
@@ -34,6 +38,8 @@ class TestPythonAssetId(unittest.TestCase):
 
     def test_input_normalization(self):
         # 日期兼容 20250224 与 2025-02-24；卷号去空格大写；Clip 纯数字补 C001
+        # Dates accept 20250224 and 2025-02-24; reel spaces stripped + uppercased; pure-numeric
+        # clip padded to C001.
         self.assertEqual(cli.jd_asset_id('20250224', ' a001 ', '1'),
                          'JD1-99b25e0a4a397f02')
         self.assertEqual(cli.normalize_shooting_date('20260101-Day001'), '2026-01-01')
@@ -50,12 +56,12 @@ class TestPythonAssetId(unittest.TestCase):
         row = {'jdId': 'JD1-99b25e0a4a397f02', 'Name': 'A999C009',
                'reelName': 'A999', 'Scene': '2'}
         self.assertEqual(cli.ensure_material_asset_id(row, '2026-01-01'),
-                         'JD1-99b25e0a4a397f02')  # 字段修正不重新生成
+                         'JD1-99b25e0a4a397f02')  # 字段修正不重新生成 / Field fixes never regenerate
         row2 = {'Name': 'ambience.wav', 'reelName': 'S001', 'Scene': '1'}
         jd = cli.ensure_material_asset_id(row2, '2026-01-01')
         self.assertTrue(jd.startswith('JD1-TMP-'))
         self.assertTrue(row2['_idProvisional'])
-        row2['Name'] = 'A001C001'  # Clip 补齐后升级正式 ID
+        row2['Name'] = 'A001C001'  # Clip 补齐后升级正式 ID / Clip completed -> upgrade to formal ID
         row2['reelName'] = 'A001'
         self.assertEqual(cli.ensure_material_asset_id(row2, '2025-02-24'),
                          'JD1-99b25e0a4a397f02')
@@ -73,6 +79,7 @@ class TestPythonAssetId(unittest.TestCase):
         self.assertEqual(len(conflicts), 1)
         self.assertEqual(set(conflicts[0]['fields']), {'scene', 'tc'})
         # 同 ID 同场镜条不冲突；空值不算不一致
+        # Same ID, same scene/shot/take: no conflict; empty values are not mismatches.
         rows[1]['Scene'] = '01'
         rows[1]['TC Start'] = ''
         self.assertEqual(cli.asset_id_conflicts(rows), [])
@@ -178,12 +185,15 @@ class TestJsAssetId(unittest.TestCase):
     def test_export_column_boundaries(self):
         html = (ROOT / 'workbench' / 'J-DIT_Workbench.html').read_text(encoding='utf-8')
         # 素材搜索表成品格式不加 JD-ID：成品导出函数段内无 JD-ID
+        # Finished material-index format gains no JD-ID: none inside the finished-export function
+        # section.
         start = html.rindex('function exportMaterialIndexXLSXFrom')
         segment = html[start:start + 6000]
         self.assertIn("'文件夹名', '卡张数 '", segment)
         self.assertNotIn('JD-ID', segment)
         engine = (ROOT / 'engine' / 'jdit-engine.js').read_text(encoding='utf-8')
         # Silverstack 导入 CSV 列不变；合并 CSV 末尾 JD-ID
+        # Silverstack import CSV columns unchanged; merged CSV ends with JD-ID.
         self.assertIn("const cols = ['Name','Scene','Shot','Take','Camera','Label',"
                       "'Comment','Notes','Reel/Tape','Shooting Date'];", engine)
         self.assertIn("'mismatchDesc','JD-ID'", engine)
@@ -207,6 +217,7 @@ class TestCliAssetId(unittest.TestCase):
         self.assertEqual((data['result']['added'], data['result']['updated']), (2, 0))
 
         # 同 ID 内容变化（加 Comment 列）→ 更新，不新增
+        # Same ID, content changed (Comment column added) -> update, not insert.
         changed = os.path.join(self.tmp, 'changed.csv')
         lines = pathlib.Path(csv_file).read_text(encoding='utf-8').strip().splitlines()
         pathlib.Path(changed).write_text(
@@ -219,6 +230,7 @@ class TestCliAssetId(unittest.TestCase):
                           data['result']['duplicates']), (0, 2, 0))
 
         # 同 ID 场号冲突 → 退出码 1、冲突清单、原行不更新
+        # Same ID, scene conflict -> exit 1, conflict list, original row not updated.
         conflict = os.path.join(self.tmp, 'conflict.csv')
         pathlib.Path(conflict).write_text(
             lines[0] + '\n' + lines[1].replace(',1,1,1,', ',9,1,1,') + '\n',
@@ -231,6 +243,8 @@ class TestCliAssetId(unittest.TestCase):
         self.assertEqual(data['result']['conflicts'][0]['jd_id'], expected_id)
 
         # search 带 jd_id 且可按 JD-ID 搜；场号仍是原值 1（冲突未覆盖）
+        # search carries jd_id and finds by JD-ID; scene stays original 1 (conflict did not
+        # overwrite).
         proc, data = self.run_cli('material', 'search', expected_id)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(data['result']['hits'], 1)
@@ -251,6 +265,7 @@ class TestCliAssetId(unittest.TestCase):
         self.assertIn('conflicts', data['result'])
 
         # sheets check：同 JD-ID 场不一致进 id_conflicts
+        # sheets check: same JD-ID with differing scene lands in id_conflicts.
         bad = os.path.join(self.tmp, 'bad-merged.csv')
         pathlib.Path(bad).write_text(
             'status,scene,shot,take,filename,reel,clip,JD-ID\n'

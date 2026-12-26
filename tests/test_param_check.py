@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""摄影机参数异常检查：正常调整不刷屏、突变全抓住、缺字段明确跳过。"""
+"""摄影机参数异常检查：正常调整不刷屏、突变全抓住、缺字段明确跳过。
+Camera-parameter anomaly check: normal adjustments stay quiet, mutations all caught, missing
+fields explicitly skipped.
+"""
 import csv
 import json
 import os
@@ -44,11 +47,11 @@ class TestParamCheck(unittest.TestCase):
     def test_mutation_caught_normal_adjust_ignored(self):
         rows = [row('1', 1, 'A', 800, 3200, 2.8, 35),
                 row('1', 2, 'A', 800, 3200, 2.8, 35),
-                row('1', 3, 'A', 1000, 3400, 3.2, 40),   # 正常微调，不报
+                row('1', 3, 'A', 1000, 3400, 3.2, 40),   # 正常微调，不报 / normal tweak, not reported
                 row('1', 4, 'A', 800, 3200, 2.8, 35),
-                row('1', 5, 'A', 6400, 5600, 8, 85),      # 四项全突变
-                row('2', 1, 'B', 12800, 9000, 16, 200),   # 单条组不报
-                row('3', 1, 'A', 800, 3200, 2.8, 35),     # 两条组不报
+                row('1', 5, 'A', 6400, 5600, 8, 85),      # 四项全突变 / all four mutated
+                row('2', 1, 'B', 12800, 9000, 16, 200),   # 单条组不报 / single-item group not reported
+                row('3', 1, 'A', 800, 3200, 2.8, 35),     # 两条组不报 / two-item group not reported
                 row('3', 2, 'A', 6400, 3200, 2.8, 35)]
         merged = self.write_merged(rows)
         out = os.path.join(self.tmp, 'anomalies.csv')
@@ -60,6 +63,7 @@ class TestParamCheck(unittest.TestCase):
         self.assertEqual(fields, ['colorTemperature', 'iso', 'tStop', 'zoom'])
         self.assertTrue(all(a['take'] == '5' and a['jd_id'] for a in result['anomalies']))
         # 合并数据没有快门字段：明确跳过，不编造
+        # Merged data has no shutter field: explicitly skipped, never invented.
         self.assertEqual([s['field'] for s in result['skippedFields']], ['shutter'])
         with open(out, encoding='utf-8-sig') as f:
             exported = list(csv.DictReader(f))
@@ -67,12 +71,13 @@ class TestParamCheck(unittest.TestCase):
 
     def test_clean_group_exit_zero_and_thresholds_adjustable(self):
         rows = [row('1', i, 'A', 800, 3200, 2.8, 35) for i in range(1, 5)]
-        rows.append(row('1', 5, 'A', 1600, 3200, 2.8, 35))  # ISO 差 1 档，默认不报
+        rows.append(row('1', 5, 'A', 1600, 3200, 2.8, 35))  # ISO 差 1 档，默认不报 / ISO off by 1 stop: not reported by default
         merged = self.write_merged(rows)
         proc, payload = self.run_cli('sheets', 'check-params', '--merged', merged)
         self.assertEqual(proc.returncode, 0)
         self.assertEqual(payload['result']['anomalies'], [])
         # 阈值收紧到 1 档就报
+        # Tighten threshold to 1 stop and it reports
         proc, payload = self.run_cli('sheets', 'check-params', '--merged', merged,
                                      '--iso-stops', '1')
         self.assertEqual(proc.returncode, 1)

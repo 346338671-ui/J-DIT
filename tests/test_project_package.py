@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""项目/日期包导出导入纯逻辑 + 删除残留修复的静态回归。"""
+"""项目/日期包导出导入纯逻辑 + 删除残留修复的静态回归。
+Project/day-package export-import pure logic + deletion-residue fix static regression.
+"""
 import pathlib, re, subprocess, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -50,15 +52,20 @@ with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False, encoding='utf-
 subprocess.run(['node', tmp], check=True)
 
 # 删除残留修复静态断言：先取 proj 再 splice；deleteFolder 清 folderData；初始化 sanitize
+# Deletion-residue fix static asserts: grab proj before splice; deleteFolder clears folderData;
+# init sanitizes.
 assert 'const proj = projects[idx];' in html
 assert html.index('const proj = projects[idx];') < html.index('projects.splice(idx, 1);')
 assert 'delete folderData[fid];' in html
 assert 'sanitizeProjectState()' in html
 assert '未归属数据恢复（删除残留）' in html
 # 层级：新建项目不再自动建默认文件夹；canImport 要求选中有效日期文件夹
+# Hierarchy: new projects no longer auto-create a default folder; canImport requires a valid day
+# folder selected.
 assert "name: '默认文件夹 Default'" not in html
 assert 'return !!(currentFolderId && findFolderOwner(currentFolderId));' in html
 # 导出导入入口
+# Export/import entries
 for token in ('exportProjectPackage', 'exportDayPackage', 'importProjectPackage',
               '.jdit-project.json', '.jdit-day.json', '导入项目/日期包'):
     assert token in html, token

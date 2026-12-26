@@ -23,9 +23,16 @@ Built by Jamie, who has worked in film for about 20 years and now works as a DIT
 ## Status and honest limits
 
 - macOS-first. The CLI also runs on Linux.
-- The interface and most documentation are currently in Chinese; this README is the English entry point.
+- Docs, UI and code comments are bilingual: English sits next to Chinese (docs as `*.en.md`, UI switchable Chinese/English/Bilingual, comments keep Chinese with English alongside). Exemption: `J-DIT重命名/original/批量重命名.v0.py` is a historical snapshot (the differential-test baseline) and is neither translated nor modified; test-data strings, sample content and third-party libraries are likewise left as-is.
 - Report formats come from Chinese film sets. If your script or camera report looks different, that is exactly the contribution this project wants: open an issue with a synthetic or anonymized sample.
 - This is a personal tool, provided as is, with **no promise of support or response time**.
+
+## Language and appearance settings
+
+- **Workbench**: the gear "System Settings" in the toolbar switches UI language (Chinese / English / Bilingual, bilingual by default) and appearance (Auto follow system / Light / Dark); choices persist in the browser.
+- **Analyzer / Rename GUIs**: each has a "System Settings" entry for language (Chinese / English / Bilingual, Chinese by default) and appearance (Auto / Light / Dark), saved to `gui-settings.json` in the user config directory and applied on restart.
+- **CLI**: global `--lang zh|en` (Chinese by default, env `JDIT_LANG` also works); `--json` keys, enum values, exit codes and export CSV headers never change with language.
+- Script output (Lua / install and build scripts) is bilingual side by side; English-header script/camera reports merge directly (synthetic samples in `tests/fixtures/english-headers-20261226/`).
 
 ## Install and run
 
@@ -63,7 +70,12 @@ You can also open `workbench/J-DIT_Workbench.html` directly in a browser (the ve
 ./jdit changelog --latest
 ```
 
-Full command list: `cli/README.md`. Design notes: `docs/J-DIT-CLI命令清单设计.md`. Instructions for AI agents: `cli/SKILL.md` (currently in Chinese).
+Full command list: `cli/README.en.md`. Design notes: `docs/J-DIT-CLI-Command-Design.en.md`. Instructions for AI agents: `cli/SKILL.en.md`.
+
+## App download
+
+<!-- App download teaser: fill in the download link and checksum in the final packaging batch -->
+A packaged macOS app is in preparation; the download link will be posted here. For now, run from source as in "Install and run" above.
 
 ## Missing binary files
 
@@ -79,7 +91,26 @@ The first public release omits two binary files: the rename tool icon `J-DIT重�
 | `analyzer/` | Still-frame analysis |
 | `J-DIT重命名/` | Batch rename tool |
 | `lua/` | Silverstack onFinish hook + DaVinci Resolve scripts |
-| `tests/` | Tests (synthetic data only; real production data never enters this repo) |
+| `docs/` | Design notes, sync process, future system blueprint (zh/en pairs) |
+| `tools/` | Maintenance scripts (changelog injection, etc.) |
+| `tests/` | Tests (synthetic data only; real production data never enters this repo; includes English-header samples) |
+
+## Bilingual document map
+
+| 中文 | English |
+|---|---|
+| `README.md` | `README.en.md` |
+| `CHANGELOG.md` | `CHANGELOG.en.md` |
+| `CONTRIBUTING.md` | `CONTRIBUTING.en.md` |
+| `cli/README.md`, `cli/SKILL.md` | `cli/README.en.md`, `cli/SKILL.en.md` |
+| `engine/README.md` | `engine/README.en.md` |
+| `docs/J-DIT-CLI命令清单设计.md` | `docs/J-DIT-CLI-Command-Design.en.md` |
+| `docs/同步流程.md` | `docs/Sync-Process.en.md` |
+| `docs/未来系统蓝图.md` | `docs/Future-System-Blueprint.en.md` |
+| `lua/Silverstack安装说明.md` | `lua/Silverstack-Install.en.md` |
+| `workbench/使用说明.txt` | `workbench/User-Guide.en.txt` |
+| `J-DIT重命名/使用说明.txt`, `J-DIT重命名/API_CONTRACT.md` | `J-DIT重命名/User-Guide.en.txt`, `J-DIT重命名/API-CONTRACT.en.md` |
+| `J-DIT重命名/scripts/BUILD.md`, `J-DIT重命名/tests/README.md` | `J-DIT重命名/scripts/BUILD.en.md`, `J-DIT重命名/tests/README.en.md` |
 
 ## Third-party libraries
 
@@ -92,5 +123,5 @@ The first public release omits two binary files: the rename tool icon `J-DIT重�
 
 ## Contributing and license
 
-- Before opening an issue or PR, please read [CONTRIBUTING.md](CONTRIBUTING.md). Adapters for other productions' report formats are especially welcome. Use synthetic or anonymized data only; never upload real production material.
+- Before opening an issue or PR, please read [CONTRIBUTING.en.md](CONTRIBUTING.en.md). Adapters for other productions' report formats are especially welcome. Use synthetic or anonymized data only; never upload real production material.
 - License: [MIT](LICENSE).

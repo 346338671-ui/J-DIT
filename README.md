@@ -20,6 +20,20 @@
 - **Silverstack 接线**（`lua/`）：Silverstack Lab/XT 9.2+ 任务完成后 Lua 自动归档 CSV 进日期包、更新检索表、有两张单自动合并；拷卡校验仍人工，不碰擦卡。
 - **更新日志**：Workbench「数据」菜单或 `./jdit changelog` 随时看最新版改了什么。
 
+## 现状与诚实边界
+
+- 以 macOS 为主，CLI 部分在 Linux 也可跑。
+- 文档、界面与代码注释已双语化：英文版与中文版并列（文档 `*.en.md`，界面可切中文/English/双语，注释中文保留、英文并列）。豁免：`J-DIT重命名/original/批量重命名.v0.py` 是历史快照（差分测试的基准），不翻译、不改动；测试数据字符串、样本内容与第三方库同样不翻。
+- 场记单/摄影单格式来自国内剧组。你的单子格式不一样，正是这个项目最想要的贡献：开 Issue 附合成或脱敏样本。
+- 个人工具，按现状提供，**不承诺支持与响应时限**。
+
+## 语言与外观设置
+
+- **Workbench**：工具栏齿轮「系统设置」切换界面语言（中文 / English / 双语，默认双语）与界面颜色（自动跟随系统 / 明亮 / 暗色），选择保存在本机浏览器。
+- **Analyzer / 重命名 GUI**：各自的「系统设置」入口切换语言（中文 / English / 双语，默认中文）与颜色（自动 / 明亮 / 暗色），保存在用户配置目录 `gui-settings.json`，重启生效。
+- **CLI**：全局 `--lang zh|en`（默认中文，环境变量 `JDIT_LANG` 可设）；`--json` 键名、枚举值、退出码与导出 CSV 表头不随语言变。
+- 脚本输出（Lua / 安装与打包脚本）中英并列；英文表头的场记单/摄影单可直接合并（合成样本见 `tests/fixtures/english-headers-20261226/`）。
+
 ## 怎么装、怎么跑
 
 依赖：Python 3.9+；engine 命令与 MCP 需要 Node.js；`analyze` 另需 numpy + Pillow。macOS 为主，CLI 部分在 Linux 也可跑。
@@ -58,6 +72,11 @@ python3 workbench/verify_server.py   # 本地服务，浏览器打开 http://127
 
 完整命令见 `cli/README.md`，设计说明见 `docs/J-DIT-CLI命令清单设计.md`，给 AI agent 的使用说明见 `cli/SKILL.md`。
 
+## App 下载
+
+<!-- app 下载预告：最后一批打包时在此填下载链接与校验和 -->
+macOS App 打包版准备中，下载链接将在此公布。当前请按上面「怎么装、怎么跑」从源码运行。
+
 ## 二进制文件说明
 
 本仓库首版未包含两个二进制文件：重命名工具图标 `J-DIT重命名/J-DIT重命名.icns` 与合成样本输出 `tests/fixtures/mcp-smoke-20261218/输出-素材检索表.xlsx`（可由工具再生）。缺失不影响源码使用与测试逻辑。
@@ -72,7 +91,26 @@ python3 workbench/verify_server.py   # 本地服务，浏览器打开 http://127
 | `analyzer/` | 静帧分析 |
 | `J-DIT重命名/` | 批量重命名工具 |
 | `lua/` | Silverstack onFinish 接线 + DaVinci Resolve 脚本 |
-| `tests/` | 测试（合成样本，真实剧组数据不入库） |
+| `docs/` | 设计说明、同步流程、未来系统蓝图（中英成对） |
+| `tools/` | 维护脚本（更新日志注入等） |
+| `tests/` | 测试（合成样本，真实剧组数据不入库；含英文表头样本） |
+
+## 文档中英对照
+
+| 中文 | English |
+|---|---|
+| `README.md` | `README.en.md` |
+| `CHANGELOG.md` | `CHANGELOG.en.md` |
+| `CONTRIBUTING.md` | `CONTRIBUTING.en.md` |
+| `cli/README.md`、`cli/SKILL.md` | `cli/README.en.md`、`cli/SKILL.en.md` |
+| `engine/README.md` | `engine/README.en.md` |
+| `docs/J-DIT-CLI命令清单设计.md` | `docs/J-DIT-CLI-Command-Design.en.md` |
+| `docs/同步流程.md` | `docs/Sync-Process.en.md` |
+| `docs/未来系统蓝图.md` | `docs/Future-System-Blueprint.en.md` |
+| `lua/Silverstack安装说明.md` | `lua/Silverstack-Install.en.md` |
+| `workbench/使用说明.txt` | `workbench/User-Guide.en.txt` |
+| `J-DIT重命名/使用说明.txt`、`J-DIT重命名/API_CONTRACT.md` | `J-DIT重命名/User-Guide.en.txt`、`J-DIT重命名/API-CONTRACT.en.md` |
+| `J-DIT重命名/scripts/BUILD.md`、`J-DIT重命名/tests/README.md` | `J-DIT重命名/scripts/BUILD.en.md`、`J-DIT重命名/tests/README.en.md` |
 
 ## 第三方库
 
@@ -83,7 +121,7 @@ python3 workbench/verify_server.py   # 本地服务，浏览器打开 http://127
 - PDF.js (pdf.min.js / pdf.worker.min.js) — Apache License 2.0（Mozilla）
 - SheetJS xlsx.full.min.js — Apache License 2.0（SheetJS，文件头未带完整声明，来源 sheetjs.com）
 
-## 说明
+## 参与贡献与许可证
 
-- 个人工具，按现状提供，**不承诺支持与响应时限**。提 Issue / PR 前请看 [CONTRIBUTING.md](CONTRIBUTING.md)，尤其欢迎各剧组场记单格式适配（请用合成/脱敏数据，不要上传真实剧组素材）。
+- 提 Issue / PR 前请看 [CONTRIBUTING.md](CONTRIBUTING.md)，尤其欢迎各剧组场记单格式适配（请用合成/脱敏数据，不要上传真实剧组素材）。
 - 许可证：[MIT](LICENSE)。

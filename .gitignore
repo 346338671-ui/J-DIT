@@ -1,13 +1,13 @@
-# 备份与本地文件
+# 备份与本地文件 / Backups and local files
 备份/
 *.bak
 *.bak-*
 .DS_Store
 
-# 真实剧组样本永不入库（只用合成样本测试）
+# 真实剧组样本永不入库（只用合成样本测试）/ Real production samples never enter the repo (synthetic samples only)
 tests/fixtures/real-*/
 
-# 构建产物
+# 构建产物 / Build artifacts
 __pycache__/
 *.pyc
 build/
@@ -15,5 +15,5 @@ dist/
 *.app/
 *.dmg
 
-# 本地状态
+# 本地状态 / Local state
 .jdit-state/

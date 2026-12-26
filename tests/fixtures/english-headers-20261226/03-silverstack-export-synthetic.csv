@@ -1,0 +1,4 @@
+Name,File Type,Camera,Scene,Shot,Take,Reel/Tape,Label,Tags,Comment,Notes,TC Start,Duration,File Size,Shooting Day,Shooting Date,Bin Name,Soundroll
+B002C001,mov,B,12,3,1,B002,OK,,Wide master,Good performance,01:00:00:00,00:00:42:10,4200000000,Day 1,2026-12-26,Day1,
+B002C002,mov,B,12,3,2,B002,NG,,Wide master,Boom in frame,01:02:00:00,00:00:35:05,3500000000,Day 1,2026-12-26,Day1,
+S001T001,wav,S,12,3,1,S001,OK,,Wide master,Production sound,01:00:00:00,00:00:42:10,120000000,Day 1,2026-12-26,Day1,S001

@@ -8,10 +8,23 @@ v1 优化要点（功能与命名规则语义与 v0 一致；界面为苹果设�
 - 预览 80ms 防抖，行数不变时原地更新，保持滚动位置与选中；
 - NSOpenPanel 在主线程弹（AppKit 非线程安全），目录扫描放后台线程；
 - 模块导入时不创建 Tk 根窗口，入口统一在 main()。
+- 界面语言（中文/English/双语）与颜色（自动/明亮/暗色）在「系统设置」
+  里切换，选择存用户配置目录，重启生效；命名规则与文件名生成不变。
+
+English summary: J-DIT Rename (macOS, single-file Tkinter app). Pure
+logic (naming rules / conflict detection / rename execution) is separate
+from the GUI and importable headless; naming semantics match v0
+character-for-character (API_CONTRACT.md section 2); batch rename is
+two-phase with rollback; preview is debounced and updated in place.
+UI language (Chinese/English/bilingual) and appearance (auto/light/
+dark) switch in System Settings, persist to the user config directory
+and apply on restart; naming rules and generated names never change.
 """
 
+import json
 import os
 import queue
+import subprocess
 import sys
 import threading
 import traceback
@@ -21,7 +34,404 @@ from tkinter import ttk, messagebox
 
 import tkinter as tk
 
-# ================= 常量 =================
+
+# ============================================================
+# 双语（i18n）与系统设置：界面语言 + 界面颜色
+# Bilingual UI (i18n) and system settings: UI language + appearance
+# ------------------------------------------------------------
+# 文案字典以中文模板为 key（gettext msgid 式），t() 按当前语言取文案；
+# 新增界面字符串必须同时进 I18N_ZH / I18N_EN（tests/test_bilingual.py 校验
+# key 一致、t() 引用存在、无字典外中文字符串）。
+# 选择保存在用户配置目录 gui-settings.json，重启应用后生效。
+# 只改界面文案：数据值、文件名生成、导出/导入格式不随语言变。
+# UI text is keyed by its Chinese template (gettext-msgid style); t()
+# renders by current language. New UI strings must land in both dicts
+# (tests/test_bilingual.py audits key parity and stray literals).
+# Choices persist in gui-settings.json under the user config directory
+# and take effect on restart. Data values, generated file names and
+# export/import formats never change with language.
+# ============================================================
+I18N_ZH = {
+    '改后名字与同批其它文件重复': '改后名字与同批其它文件重复',
+    '目标文件已存在': '目标文件已存在',
+    '文件名非法': '文件名非法',
+    '文件名不能为空': '文件名不能为空',
+    '文件名不能是 . 或 ..': '文件名不能是 . 或 ..',
+    '文件名不能包含斜杠 /': '文件名不能包含斜杠 /',
+    '文件名不能包含冒号 :': '文件名不能包含冒号 :',
+    '文件名不能包含空字符': '文件名不能包含空字符',
+    '文件名超过 255 字节': '文件名超过 255 字节',
+    '文件名包含非法字符': '文件名包含非法字符',
+    '{0}: 原路径已被占用，未还原（内容留在 {1}）': '{0}: 原路径已被占用，未还原（内容留在 {1}）',
+    '源文件已不存在：{0}': '源文件已不存在：{0}',
+    '目标文件已存在：{0}': '目标文件已存在：{0}',
+    '临时文件已存在：{0}': '临时文件已存在：{0}',
+    '批量重命名失败，且有 {0} 个文件未能还原为原名：\n{1}': '批量重命名失败，且有 {0} 个文件未能还原为原名：\n{1}',
+    '批量重命名失败，已恢复全部文件原名。': '批量重命名失败，已恢复全部文件原名。',
+    '\n原因：{0}': '\n原因：{0}',
+    '之前': '之前',
+    'J-DIT重命名': 'J-DIT重命名',
+    '导入文件 / 文件夹': '导入文件 / 文件夹',
+    '清空': '清空',
+    '重命名规则': '重命名规则',
+    '启用计数': '启用计数',
+    '起始数字：': '起始数字：',
+    '在文字中写 {n} 插入序号': '在文字中写 {n} 插入序号',
+    '前缀：': '前缀：',
+    '后缀：': '后缀：',
+    '插入文字：': '插入文字：',
+    '在': '在',
+    '之后': '之后',
+    '替换文字：': '替换文字：',
+    '为': '为',
+    '位置替换：': '位置替换：',
+    '从第': '从第',
+    '位到第': '位到第',
+    '位，替换为': '位，替换为',
+    '实时预览：': '实时预览：',
+    '撤销上一步 (⌘Z)': '撤销上一步 (⌘Z)',
+    '执行重命名': '执行重命名',
+    '原文件名': '原文件名',
+    '新文件名': '新文件名',
+    '应用计数': '应用计数',
+    '已导入 {0} 个文件': '已导入 {0} 个文件',
+    '🔴 {0} 处命名冲突': '🔴 {0} 处命名冲突',
+    '仅预览前 {0} 条': '仅预览前 {0} 条',
+    '⚠️ 起始数字无效，按 1 处理': '⚠️ 起始数字无效，按 1 处理',
+    '计数未启用，{n} 不替换': '计数未启用，{n} 不替换',
+    '正在读取文件…': '正在读取文件…',
+    '选择文件': '选择文件',
+    '读取失败': '读取失败',
+    '无法读取所选内容：\n{0}': '无法读取所选内容：\n{0}',
+    '未导入任何文件': '未导入任何文件',
+    '提示': '提示',
+    '请先导入文件或文件夹': '请先导入文件或文件夹',
+    '文件名未发生变化': '文件名未发生变化',
+    '重命名失败': '重命名失败',
+    '完成': '完成',
+    '已成功重命名 {0} 个文件': '已成功重命名 {0} 个文件',
+    '…另有 {0} 个冲突未列出（共 {1} 个）': '…另有 {0} 个冲突未列出（共 {1} 个）',
+    '无法重命名': '无法重命名',
+    '以下 {0} 个文件存在命名冲突，已取消本次操作（未改动任何文件）：\n\n{1}': '以下 {0} 个文件存在命名冲突，已取消本次操作（未改动任何文件）：\n\n{1}',
+    '没有可撤销的操作': '没有可撤销的操作',
+    '撤销完成': '撤销完成',
+    '没有可恢复的文件，跳过 {0} 个（文件已不在）': '没有可恢复的文件，跳过 {0} 个（文件已不在）',
+    '撤销未完成': '撤销未完成',
+    '本次撤销未执行：\n{0}': '本次撤销未执行：\n{0}',
+    '，跳过 {0} 个（文件已不在）': '，跳过 {0} 个（文件已不在）',
+    '已成功恢复 {0} 个文件{1}': '已成功恢复 {0} 个文件{1}',
+    '程序出错': '程序出错',
+    '{0}: {1}\n\n操作已中止，未对文件做进一步修改。': '{0}: {1}\n\n操作已中止，未对文件做进一步修改。',
+    '系统设置': '系统设置',
+    '界面语言': '界面语言',
+    '中文': '中文',
+    '双语': '双语',
+    '界面颜色': '界面颜色',
+    '自动跟随系统': '自动跟随系统',
+    '明亮': '明亮',
+    '暗色': '暗色',
+    '保存': '保存',
+    '取消': '取消',
+    '设置已保存，重启应用后生效。': '设置已保存，重启应用后生效。',
+    '语言与颜色在重启应用后生效（当前窗口不重建，避免丢失正在进行的工作）。': '语言与颜色在重启应用后生效（当前窗口不重建，避免丢失正在进行的工作）。',
+    '当前系统外观：{0}': '当前系统外观：{0}',
+    '检测不到系统外观时，自动模式默认使用暗色。': '检测不到系统外观时，自动模式默认使用暗色。',
+    '未检测到': '未检测到',
+    '保存设置失败：{0}': '保存设置失败：{0}',
+}
+
+I18N_EN = {
+    '改后名字与同批其它文件重复': 'New name duplicates another file in this batch',
+    '目标文件已存在': 'Target file already exists',
+    '文件名非法': 'Invalid file name',
+    '文件名不能为空': 'File name cannot be empty',
+    '文件名不能是 . 或 ..': 'File name cannot be . or ..',
+    '文件名不能包含斜杠 /': 'File name cannot contain a slash /',
+    '文件名不能包含冒号 :': 'File name cannot contain a colon :',
+    '文件名不能包含空字符': 'File name cannot contain a null character',
+    '文件名超过 255 字节': 'File name exceeds 255 bytes',
+    '文件名包含非法字符': 'File name contains invalid characters',
+    '{0}: 原路径已被占用，未还原（内容留在 {1}）': '{0}: original path is occupied, not restored (content left in {1})',
+    '源文件已不存在：{0}': 'Source file no longer exists: {0}',
+    '目标文件已存在：{0}': 'Target file already exists: {0}',
+    '临时文件已存在：{0}': 'Temporary file already exists: {0}',
+    '批量重命名失败，且有 {0} 个文件未能还原为原名：\n{1}': 'Batch rename failed, and {0} file(s) could not be restored to their original names:\n{1}',
+    '批量重命名失败，已恢复全部文件原名。': 'Batch rename failed; all files have been restored to their original names.',
+    '\n原因：{0}': '\nReason: {0}',
+    '之前': 'Before',
+    'J-DIT重命名': 'J-DIT Rename',
+    '导入文件 / 文件夹': 'Import files / folder',
+    '清空': 'Clear',
+    '重命名规则': 'Rename rules',
+    '启用计数': 'Enable counter',
+    '起始数字：': 'Start number:',
+    '在文字中写 {n} 插入序号': 'Write {n} in the text to insert the number',
+    '前缀：': 'Prefix:',
+    '后缀：': 'Suffix:',
+    '插入文字：': 'Insert text:',
+    '在': 'in',
+    '之后': 'After',
+    '替换文字：': 'Replace:',
+    '为': 'with',
+    '位置替换：': 'Replace by position:',
+    '从第': 'From character',
+    '位到第': 'to',
+    '位，替换为': ', replace with',
+    '实时预览：': 'Live preview:',
+    '撤销上一步 (⌘Z)': 'Undo last batch (⌘Z)',
+    '执行重命名': 'Rename',
+    '原文件名': 'Original name',
+    '新文件名': 'New name',
+    '应用计数': 'Use counter',
+    '已导入 {0} 个文件': 'Imported {0} file(s)',
+    '🔴 {0} 处命名冲突': '🔴 {0} naming conflict(s)',
+    '仅预览前 {0} 条': 'Previewing first {0} only',
+    '⚠️ 起始数字无效，按 1 处理': '⚠️ Invalid start number; using 1',
+    '计数未启用，{n} 不替换': 'Counter is off; {n} will not be replaced',
+    '正在读取文件…': 'Reading files…',
+    '选择文件': 'Choose files',
+    '读取失败': 'Read failed',
+    '无法读取所选内容：\n{0}': 'Could not read the selection:\n{0}',
+    '未导入任何文件': 'No files imported',
+    '提示': 'Notice',
+    '请先导入文件或文件夹': 'Import files or a folder first',
+    '文件名未发生变化': 'No file names changed',
+    '重命名失败': 'Rename failed',
+    '完成': 'Done',
+    '已成功重命名 {0} 个文件': 'Renamed {0} file(s) successfully',
+    '…另有 {0} 个冲突未列出（共 {1} 个）': '…and {0} more conflict(s) not listed ({1} total)',
+    '无法重命名': 'Cannot rename',
+    '以下 {0} 个文件存在命名冲突，已取消本次操作（未改动任何文件）：\n\n{1}': 'The following {0} file(s) have naming conflicts. This operation was cancelled (no files were changed):\n\n{1}',
+    '没有可撤销的操作': 'Nothing to undo',
+    '撤销完成': 'Undo complete',
+    '没有可恢复的文件，跳过 {0} 个（文件已不在）': 'No files could be restored; skipped {0} (no longer present)',
+    '撤销未完成': 'Undo incomplete',
+    '本次撤销未执行：\n{0}': 'This undo was not performed:\n{0}',
+    '，跳过 {0} 个（文件已不在）': ', skipped {0} (no longer present)',
+    '已成功恢复 {0} 个文件{1}': 'Restored {0} file(s) successfully{1}',
+    '程序出错': 'Program error',
+    '{0}: {1}\n\n操作已中止，未对文件做进一步修改。': '{0}: {1}\n\nThe operation was aborted; no further changes were made to files.',
+    '系统设置': 'System Settings',
+    '界面语言': 'UI language',
+    '中文': '中文',
+    '双语': 'Bilingual',
+    '界面颜色': 'Appearance',
+    '自动跟随系统': 'Auto (follow system)',
+    '明亮': 'Light',
+    '暗色': 'Dark',
+    '保存': 'Save',
+    '取消': 'Cancel',
+    '设置已保存，重启应用后生效。': 'Settings saved. Restart the app for them to take effect.',
+    '语言与颜色在重启应用后生效（当前窗口不重建，避免丢失正在进行的工作）。': 'Language and appearance take effect after restarting the app (the current window is not rebuilt, so work in progress is not lost).',
+    '当前系统外观：{0}': 'Current system appearance: {0}',
+    '检测不到系统外观时，自动模式默认使用暗色。': 'If the system appearance cannot be detected, Auto falls back to dark.',
+    '未检测到': 'not detected',
+    '保存设置失败：{0}': 'Failed to save settings: {0}',
+}
+
+
+# 界面语言：zh 中文 / en English / both 双语（默认中文，保持原有界面）
+# UI language: zh Chinese / en English / both bilingual (Chinese by default)
+_LANG = "zh"
+# 界面颜色：auto 自动跟随系统 / light 明亮 / dark 暗色（默认自动）
+# Appearance: auto follow system / light / dark (auto by default)
+_APPEARANCE = "auto"
+_RESOLVED_APPEARANCE = "dark"
+_SETTINGS = {"language": "zh", "appearance": "auto"}
+GUI_LANGUAGES = ("zh", "en", "both")
+GUI_APPEARANCES = ("auto", "light", "dark")
+
+
+def t(key, *args):
+    """按当前界面语言取文案；key 为中文模板（{0} 等占位符），双语档中英并列。
+    Look up UI text by its Chinese template key; bilingual mode joins both.
+    数据值/导出格式不走这里，不随语言变。
+    Data values and export formats never go through here."""
+    zh = I18N_ZH.get(key, key)
+    en = I18N_EN.get(key, key)
+    if args:
+        zh = zh.format(*args)
+        en = en.format(*args)
+    if _LANG == "en":
+        return en
+    if _LANG == "both":
+        if zh == en:
+            return zh
+        sep = "\n" if ("\n" in zh or len(zh) > 24) else " / "
+        return zh + sep + en
+    return zh
+
+
+def gui_settings_dir():
+    """用户配置目录（可用环境变量 JDIT_GUI_SETTINGS_DIR 覆盖，测试隔离用）。
+    User config directory (JDIT_GUI_SETTINGS_DIR overrides, for tests)."""
+    override = os.environ.get("JDIT_GUI_SETTINGS_DIR")
+    if override:
+        return override
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/J-DIT")
+    if sys.platform.startswith("win"):
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "J-DIT")
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, "j-dit")
+
+
+def gui_settings_path():
+    """两个 Tkinter GUI 共用的系统设置文件（语言+颜色）。
+    Shared system-settings file (language + appearance) for both Tk GUIs."""
+    return os.path.join(gui_settings_dir(), "gui-settings.json")
+
+
+def load_gui_settings():
+    """读系统设置；文件缺失/损坏/取值非法一律回默认（中文+自动），不报错。
+    Read settings; missing/corrupt/invalid values fall back to defaults."""
+    settings = {"language": "zh", "appearance": "auto"}
+    try:
+        with open(gui_settings_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            if data.get("language") in GUI_LANGUAGES:
+                settings["language"] = data["language"]
+            if data.get("appearance") in GUI_APPEARANCES:
+                settings["appearance"] = data["appearance"]
+    except Exception:
+        pass
+    return settings
+
+
+def save_gui_settings(language, appearance):
+    """把语言/颜色选择写进用户配置目录；非法取值抛 ValueError。
+    Persist language/appearance to the user config directory."""
+    if language not in GUI_LANGUAGES:
+        raise ValueError("language must be one of %r" % (GUI_LANGUAGES,))
+    if appearance not in GUI_APPEARANCES:
+        raise ValueError("appearance must be one of %r" % (GUI_APPEARANCES,))
+    path = gui_settings_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    data = {"language": language, "appearance": appearance}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    _SETTINGS.update(data)
+    return path
+
+
+def detect_system_appearance():
+    """启动时检测系统外观，返回 "dark"/"light"；检测不到返回 None。
+    Detect the system appearance at startup; None when undetectable."""
+    try:
+        if sys.platform == "darwin":
+            r = subprocess.run(["defaults", "read", "-g", "AppleInterfaceStyle"],
+                               capture_output=True, text=True, timeout=2)
+            if r.returncode == 0:
+                return "dark" if r.stdout.strip() == "Dark" else "light"
+            if "does not exist" in (r.stderr or ""):
+                return "light"   # mac 上无此键即浅色外观
+            return None
+        if sys.platform.startswith("win"):
+            import winreg
+            key = winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+            value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+            return "light" if value else "dark"
+        r = subprocess.run(
+            ["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
+            capture_output=True, text=True, timeout=2)
+        out = (r.stdout or "").strip().strip("'").lower()
+        if out in ("prefer-dark", "dark"):
+            return "dark"
+        if out in ("prefer-light", "light"):
+            return "light"
+        r = subprocess.run(
+            ["gsettings", "get", "org.gnome.desktop.interface", "gtk-theme"],
+            capture_output=True, text=True, timeout=2)
+        if r.returncode == 0 and r.stdout.strip():
+            return "dark" if "dark" in r.stdout.lower() else "light"
+    except Exception:
+        pass
+    return None
+
+
+def resolve_appearance(appearance=None):
+    """把颜色模式解析成实际的 "dark"/"light"：自动=跟随系统，
+    检测不到系统外观时默认暗色（设置面板里有说明）。
+    Resolve to the effective "dark"/"light"; Auto follows the system and
+    falls back to dark when the system appearance cannot be detected."""
+    mode = appearance or _APPEARANCE
+    if mode in ("light", "dark"):
+        return mode
+    return detect_system_appearance() or "dark"
+
+
+def open_gui_settings_dialog(root, colors):
+    """系统设置弹窗：语言（中文/English/双语）+ 颜色（自动/明亮/暗色）。
+    保存只写配置，重启应用后生效（弹窗内有说明）；返回控件 dict 供测试。
+    System-settings dialog; saving writes config only and takes effect on
+    restart (explained in the dialog). Returns a widget dict for tests."""
+    top = tk.Toplevel(root)
+    top.title(t('系统设置'))
+    top.configure(bg=colors["bg"])
+    top.transient(root)
+    top.resizable(False, False)
+    frame = tk.Frame(top, bg=colors["bg"], padx=18, pady=14)
+    frame.pack(fill="both", expand=True)
+    lang_var = tk.StringVar(value=_SETTINGS["language"])
+    appearance_var = tk.StringVar(value=_SETTINGS["appearance"])
+
+    def _label(text, bold=False, dim=False):
+        return tk.Label(frame, text=text, bg=colors["bg"],
+                        fg=colors["dim"] if dim else colors["fg"],
+                        font=("PingFang SC", 12, "bold") if bold else ("PingFang SC", 11),
+                        anchor="w", justify="left", wraplength=440)
+
+    def _radio(text, var, value):
+        return tk.Radiobutton(
+            frame, text=text, variable=var, value=value, bg=colors["bg"],
+            fg=colors["fg"], selectcolor=colors["card"],
+            activebackground=colors["bg"], activeforeground=colors["fg"],
+            font=("PingFang SC", 12), anchor="w")
+
+    _label(t('界面语言'), bold=True).pack(fill="x")
+    _radio(t('中文'), lang_var, "zh").pack(fill="x", padx=(12, 0))
+    _radio("English", lang_var, "en").pack(fill="x", padx=(12, 0))
+    _radio(t('双语'), lang_var, "both").pack(fill="x", padx=(12, 0))
+    _label(t('界面颜色'), bold=True).pack(fill="x", pady=(12, 0))
+    _radio(t('自动跟随系统'), appearance_var, "auto").pack(fill="x", padx=(12, 0))
+    _radio(t('明亮'), appearance_var, "light").pack(fill="x", padx=(12, 0))
+    _radio(t('暗色'), appearance_var, "dark").pack(fill="x", padx=(12, 0))
+    detected = detect_system_appearance()
+    detected_text = (t('暗色') if detected == "dark"
+                     else t('明亮') if detected == "light" else t('未检测到'))
+    _label(t('当前系统外观：{0}', detected_text), dim=True).pack(fill="x", pady=(12, 0))
+    _label(t('检测不到系统外观时，自动模式默认使用暗色。'), dim=True).pack(fill="x")
+    _label(t('语言与颜色在重启应用后生效（当前窗口不重建，避免丢失正在进行的工作）。'),
+           dim=True).pack(fill="x", pady=(6, 0))
+
+    btns = tk.Frame(frame, bg=colors["bg"])
+    btns.pack(fill="x", pady=(14, 0))
+
+    def _save():
+        try:
+            save_gui_settings(lang_var.get(), appearance_var.get())
+        except Exception as exc:
+            messagebox.showerror(t('系统设置'), t('保存设置失败：{0}', exc),
+                                 parent=top)
+            return
+        messagebox.showinfo(t('系统设置'), t('设置已保存，重启应用后生效。'),
+                            parent=top)
+        top.destroy()
+
+    save_btn = ttk.Button(btns, text=t('保存'), command=_save)
+    save_btn.pack(side="right")
+    ttk.Button(btns, text=t('取消'), command=top.destroy).pack(
+        side="right", padx=(0, 8))
+    return {"top": top, "language_var": lang_var,
+            "appearance_var": appearance_var, "save_button": save_btn}
+
+
+# ================= 常量 / Constants =================
 
 MAX_PREVIEW_ROWS = 300          # 预览表最多渲染行数
 MAX_UNDO_BATCHES = 50           # 撤销栈上限
@@ -32,11 +442,14 @@ CONFLICT_TAG = "conflict"
 CONFLICT_COLOR = "#ff3b30"
 MUTED_COLOR = "#6e6e73"
 
-# ================= 苹果设计风格调色板 =================
+# ================= 苹果设计风格调色板 / Apple-style palettes =================
 # 取自 Apple Human Interface Guidelines 的系统色（浅色 / 深色两套）：
 # 窗口用分组灰底、内容用白色圆角卡片、主操作用系统蓝填充按钮，
 # 次要操作用浅灰填充 / 浅蓝 tinted 按钮，文字分主 / 次两级。
-# 启动时按 macOS 当前外观选一套（见 _detect_dark_mode），运行中切换外观需重启 app。
+# 启动时按系统设置选一套（自动跟随系统 / 明亮 / 暗色，见 apply_gui_settings），
+# 运行中改设置需重启 app 生效。
+# Palette chosen at startup from System Settings (auto/light/dark);
+# changing it at runtime takes effect on restart.
 PALETTE_LIGHT = {
     "window": "#f5f5f7",        # systemGroupedBackground
     "card": "#ffffff",          # secondarySystemGroupedBackground
@@ -98,13 +511,37 @@ PALETTE_DARK = {
 }
 
 CONFLICT_DESC = {
-    "dup_target": "改后名字与同批其它文件重复",
-    "exists_on_disk": "目标文件已存在",
-    "invalid_name": "文件名非法",
+    "dup_target": t('改后名字与同批其它文件重复'),
+    "exists_on_disk": t('目标文件已存在'),
+    "invalid_name": t('文件名非法'),
 }
+# 导入时（默认中文）快照冲突说明的中文模板，apply_gui_settings 按语言刷新；
+# CLI 无 GUI 加载本模块时不调用 apply，输出保持中文不变。
+# Snapshot Chinese templates at import; apply_gui_settings re-renders
+# them per language. Headless CLI loading never calls apply.
+_CONFLICT_DESC_ZH = dict(CONFLICT_DESC)
 
 
-# ================= 纯逻辑：数据结构 =================
+def apply_gui_settings(settings=None):
+    """应用系统设置（语言+颜色）到本进程：刷新模块级文案，记录解析后外观。
+    必须在建界面前调用；运行中改设置只写配置、重启后由这里生效。
+    Apply settings (language + appearance) before building the UI;
+    changing settings at runtime only writes config until restart."""
+    global _LANG, _APPEARANCE, _RESOLVED_APPEARANCE
+    if settings is None:
+        settings = load_gui_settings()
+    _SETTINGS.update(settings)
+    _LANG = settings.get("language") if settings.get("language") in GUI_LANGUAGES else "zh"
+    _APPEARANCE = (settings.get("appearance")
+                   if settings.get("appearance") in GUI_APPEARANCES else "auto")
+    _RESOLVED_APPEARANCE = resolve_appearance(_APPEARANCE)
+    for key, text in _CONFLICT_DESC_ZH.items():
+        CONFLICT_DESC[key] = t(text)
+    return {"language": _LANG, "appearance": _APPEARANCE,
+            "resolved_appearance": _RESOLVED_APPEARANCE}
+
+
+# ================= 纯逻辑：数据结构 / Pure logic: data structures =================
 
 @dataclass(frozen=True)
 class NamingRule:
@@ -156,7 +593,8 @@ class RenameError(Exception):
         self.rollback_errors = list(rollback_errors or [])
 
 
-# ================= 纯逻辑：命名生成（与 v0 逐字符一致） =================
+# ================= 纯逻辑：命名生成（与 v0 逐字符一致）
+# ================= Pure logic: name generation (v0-identical) =================
 
 def parse_counter(raw):
     """把「起始数字」输入解析为整数；空或非法一律按 1（v0 会抛 ValueError 使预览静默失效）。"""
@@ -182,27 +620,29 @@ def counter_is_valid(raw):
 
 
 def validate_target_name(name):
-    """校验单个文件名是否可落盘；合法返回 None，否则返回中文原因。"""
+    """校验单个文件名是否可落盘；合法返回 None，否则返回原因（随界面语言）。
+    Validate one file name; None when valid, else the reason (UI language)."""
     if not name:
-        return "文件名不能为空"
+        return t('文件名不能为空')
     if name in (".", ".."):
-        return "文件名不能是 . 或 .."
+        return t('文件名不能是 . 或 ..')
     if "/" in name:
-        return "文件名不能包含斜杠 /"
+        return t('文件名不能包含斜杠 /')
     if ":" in name:
-        return "文件名不能包含冒号 :"
+        return t('文件名不能包含冒号 :')
     if "\x00" in name:
-        return "文件名不能包含空字符"
+        return t('文件名不能包含空字符')
     try:
         if len(name.encode("utf-8")) > 255:
-            return "文件名超过 255 字节"
+            return t('文件名超过 255 字节')
     except UnicodeError:
-        return "文件名包含非法字符"
+        return t('文件名包含非法字符')
     return None
 
 
 def generate_new_name(filename, counter, rule):
-    """按规则生成新文件名。语义与 v0 的 _generate_new_name 完全一致。"""
+    """按规则生成新文件名。语义与 v0 的 _generate_new_name 完全一致。
+    Generate the new file name; semantics identical to v0, language-free."""
     name, ext = os.path.splitext(filename)
     n = str(counter)
 
@@ -265,7 +705,8 @@ def generate_new_name(filename, counter, rule):
     return name + ext
 
 
-# ================= 纯逻辑：文件系统大小写敏感性 =================
+# ================= 纯逻辑：文件系统大小写敏感性
+# ================= Pure logic: filesystem case sensitivity =================
 
 _CASE_CACHE = {}
 
@@ -331,7 +772,7 @@ def _is_case_insensitive(directory):
     return cached
 
 
-# ================= 纯逻辑：预览与规划 =================
+# ================= 纯逻辑：预览与规划 / Pure logic: preview & planning =================
 
 def _analyze_renames(entries, rule, count_start):
     """核心分析：生成全部新名 → 按目录检出冲突 → 产出预览行、可执行计划、冲突列表。"""
@@ -416,7 +857,8 @@ def plan_renames(entries, rule, count_start):
     return planned, conflicts
 
 
-# ================= 纯逻辑：两阶段改名 + 回滚 =================
+# ================= 纯逻辑：两阶段改名 + 回滚
+# ================= Pure logic: two-phase rename + rollback =================
 
 def _temp_path(directory, index):
     return os.path.join(directory, "%s%d_%s_%d" % (
@@ -448,8 +890,7 @@ def _rollback(moved, finalized_ids):
     for item, hold in reversed(holders):
         if os.path.lexists(item.src):
             # 原路径被占用（上一轮还原失败或外部新建），绝不覆盖，如实报错
-            errors.append("%s: 原路径已被占用，未还原（内容留在 %s）"
-                          % (item.src_name, os.path.basename(hold)))
+            errors.append(t('{0}: 原路径已被占用，未还原（内容留在 {1}）', item.src_name, os.path.basename(hold)))
             continue
         try:
             os.rename(hold, item.src)
@@ -471,7 +912,7 @@ def execute_renames(planned):
     groups = {}
     for item in planned:
         if not os.path.exists(item.src):
-            raise RenameError("源文件已不存在：%s" % item.src_name)
+            raise RenameError(t('源文件已不存在：{0}', item.src_name))
         groups.setdefault(os.path.dirname(item.src), []).append(item)
 
     for directory, items in groups.items():
@@ -479,7 +920,7 @@ def execute_renames(planned):
         moving = set(normalize(item.src) for item in items)
         for item in items:
             if os.path.lexists(item.dst) and normalize(item.dst) not in moving:
-                raise RenameError("目标文件已存在：%s" % item.dst_name)
+                raise RenameError(t('目标文件已存在：{0}', item.dst_name))
 
     moved = []
     finalized_ids = set()
@@ -487,7 +928,7 @@ def execute_renames(planned):
         for index, item in enumerate(planned):
             tmp = _temp_path(os.path.dirname(item.src), index)
             if os.path.lexists(tmp):
-                raise RenameError("临时文件已存在：%s" % tmp)
+                raise RenameError(t('临时文件已存在：{0}', tmp))
             os.rename(item.src, tmp)
             moved.append((index, item, tmp))
         for index, item, tmp in moved:
@@ -496,17 +937,17 @@ def execute_renames(planned):
     except (OSError, ValueError, RenameError) as exc:
         errors = _rollback(moved, finalized_ids)
         if errors:
-            message = "批量重命名失败，且有 %d 个文件未能还原为原名：\n%s" % (
-                len(errors), "\n".join(errors[:3]))
+            message = t('批量重命名失败，且有 {0} 个文件未能还原为原名：\n{1}', len(errors), "\n".join(errors[:3]))
         else:
-            message = "批量重命名失败，已恢复全部文件原名。"
-        message += "\n原因：%s" % exc
+            message = t('批量重命名失败，已恢复全部文件原名。')
+        message += t('\n原因：{0}', exc)
         raise RenameError(message, errors) from exc
 
     return [(item.src, item.dst) for _index, item, _tmp in moved]
 
 
-# ================= GUI =================
+# ================= GUI（界面语言/颜色见上方系统设置）
+# ================= GUI (language/appearance: System Settings above) =================
 
 _NS_OPEN_PANEL = None
 _NS_OPEN_PANEL_LOADED = False
@@ -527,21 +968,10 @@ def _load_ns_open_panel():
 
 
 def _detect_dark_mode():
-    """判断 macOS 当前是否深色外观；判断不了（非 mac / 异常）一律按浅色。"""
-    try:
-        from AppKit import NSApplication
-        appearance = NSApplication.sharedApplication().effectiveAppearance()
-        return "Dark" in str(appearance.name())
-    except Exception:
-        pass
-    try:
-        import subprocess
-        out = subprocess.run(
-            ["defaults", "read", "-g", "AppleInterfaceStyle"],
-            capture_output=True, text=True, timeout=2)
-        return out.stdout.strip() == "Dark"
-    except Exception:
-        return False
+    """系统当前是否深色外观；检测不到默认暗色（与系统设置说明一致）。
+    Whether the system appearance is dark; undetectable falls back to
+    dark, matching the System Settings note."""
+    return resolve_appearance("auto") == "dark"
 
 
 _FONT_CACHE = []
@@ -983,9 +1413,12 @@ class RoundedCard(tk.Canvas):
 
 
 class App:
-    """主窗口。文案与功能不变，界面为苹果设计风格（分组卡片 + 胶囊按钮）。"""
+    """主窗口。界面为苹果设计风格（分组卡片 + 胶囊按钮）；文案随系统设置语言。
+    Main window, Apple-style UI; text follows the System Settings language."""
 
-    def __init__(self, root):
+    def __init__(self, root, settings=None):
+        # 系统设置（语言/颜色）在建界面前应用；运行中改设置重启后生效
+        apply_gui_settings(settings)
         self.root = root
         self.files = []             # list[FileEntry]
         self.last_preview = []      # list[(old, new, reason)]
@@ -1022,7 +1455,7 @@ class App:
         self.suffix_var = tk.StringVar()
         self.insert_txt_var = tk.StringVar()
         self.insert_target_var = tk.StringVar()
-        self.insert_pos_option_var = tk.StringVar(value="之前")
+        self.insert_pos_option_var = tk.StringVar(value=t('之前'))
         self.rep_old_var = tk.StringVar()
         self.rep_new_var = tk.StringVar()
         self.pos_start_var = tk.StringVar(value="1")
@@ -1058,7 +1491,7 @@ class App:
             suffix=self.suffix_var.get(),
             insert_text=self.insert_txt_var.get(),
             insert_target=self.insert_target_var.get(),
-            insert_after=self.insert_pos_option_var.get() != "之前",
+            insert_after=self.insert_pos_option_var.get() != t('之前'),
             replace_old=self.rep_old_var.get(),
             replace_new=self.rep_new_var.get(),
             pos_start=self.pos_start_var.get(),
@@ -1102,11 +1535,21 @@ class App:
         return tk.Label(parent, text=text, font=_ui_font(size, weight),
                         fg=self.palette[color], bg=self.palette[bg], **kwargs)
 
+    def open_settings(self):
+        """系统设置弹窗：语言/颜色选择，保存后重启生效。
+        System-settings dialog; saving applies on restart."""
+        palette = self.palette
+        return open_gui_settings_dialog(
+            self.root, {"bg": palette["window"], "fg": palette["text"],
+                        "dim": palette["secondary_text"],
+                        "card": palette["card"]})
+
     def _build_ui(self):
         root = self.root
-        self.palette = PALETTE_DARK if _detect_dark_mode() else PALETTE_LIGHT
+        self.palette = (PALETTE_DARK if _RESOLVED_APPEARANCE == "dark"
+                        else PALETTE_LIGHT)
         palette = self.palette
-        root.title("J-DIT重命名")
+        root.title(t('J-DIT重命名'))
         root.geometry("760x680")
         root.minsize(700, 600)
         root.configure(bg=palette["window"])
@@ -1120,17 +1563,20 @@ class App:
         header.pack(fill="x")
         title_box = tk.Frame(header, bg=palette["window"])
         title_box.pack(side="left")
-        self._label(title_box, "J-DIT重命名", size=20, weight="bold",
+        self._label(title_box, t('J-DIT重命名'), size=20, weight="bold",
                     bg="window").pack(anchor="w")
         tk.Label(title_box, textvariable=self.status_var, font=_ui_font(12),
                  fg=palette["secondary_text"], bg=palette["window"]).pack(
                      anchor="w", pady=(2, 0))
-        AppleButton(header, "导入文件 / 文件夹", command=self.import_target,
+        AppleButton(header, t('导入文件 / 文件夹'), command=self.import_target,
                     kind="tinted", palette=palette, bg=palette["window"],
                     height=36).pack(side="right", padx=(8, 0))
-        AppleButton(header, "清空", command=self.clear_files,
+        AppleButton(header, t('清空'), command=self.clear_files,
                     kind="plain", palette=palette, bg=palette["window"],
                     height=36).pack(side="right")
+        AppleButton(header, t('系统设置'), command=self.open_settings,
+                    kind="plain", palette=palette, bg=palette["window"],
+                    height=36).pack(side="right", padx=(0, 8))
 
         # --- 规则卡片 ---
         rule_card = RoundedCard(outer, palette=palette, padding=16)
@@ -1138,19 +1584,19 @@ class App:
         body = rule_card.body
         body.columnconfigure(1, weight=1)
 
-        self._label(body, "重命名规则", size=15, weight="bold").grid(
+        self._label(body, t('重命名规则'), size=15, weight="bold").grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
 
         count_row = tk.Frame(body, bg=palette["card"])
         count_row.grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 4))
-        AppleCheckbutton(count_row, "启用计数", self.enable_count_var,
+        AppleCheckbutton(count_row, t('启用计数'), self.enable_count_var,
                          command=self._on_count_toggle, palette=palette,
                          bg=palette["card"]).pack(side="left")
-        self._label(count_row, "起始数字：", color="secondary_text").pack(
+        self._label(count_row, t('起始数字：'), color="secondary_text").pack(
             side="left", padx=(14, 2))
         ttk.Entry(count_row, textvariable=self.count_start_var,
                   width=5).pack(side="left")
-        self._label(count_row, "在文字中写 {n} 插入序号", size=12,
+        self._label(count_row, t('在文字中写 {n} 插入序号'), size=12,
                     color="secondary_text").pack(side="left", padx=(14, 0))
 
         def rule_row(row, label_text):
@@ -1160,41 +1606,41 @@ class App:
             frame.grid(row=row, column=1, sticky="ew", pady=5)
             return frame
 
-        frame = rule_row(2, "前缀：")
+        frame = rule_row(2, t('前缀：'))
         ttk.Entry(frame, textvariable=self.prefix_var).pack(fill="x", expand=True)
         self._count_cb(body, self.count_prefix_var, 2)
 
-        frame = rule_row(3, "后缀：")
+        frame = rule_row(3, t('后缀：'))
         ttk.Entry(frame, textvariable=self.suffix_var).pack(fill="x", expand=True)
         self._count_cb(body, self.count_suffix_var, 3)
 
-        frame = rule_row(4, "插入文字：")
+        frame = rule_row(4, t('插入文字：'))
         ttk.Entry(frame, textvariable=self.insert_txt_var, width=12).pack(
             side="left", fill="x", expand=True)
-        self._label(frame, "在").pack(side="left", padx=(8, 4))
+        self._label(frame, t('在')).pack(side="left", padx=(8, 4))
         ttk.Entry(frame, textvariable=self.insert_target_var, width=12).pack(
             side="left", fill="x", expand=True)
-        SegmentedControl(frame, self.insert_pos_option_var, ("之前", "之后"),
+        SegmentedControl(frame, self.insert_pos_option_var, (t('之前'), t('之后')),
                          palette=palette, bg=palette["card"]).pack(
                              side="left", padx=(8, 0))
         self._count_cb(body, self.count_insert_var, 4)
 
-        frame = rule_row(5, "替换文字：")
+        frame = rule_row(5, t('替换文字：'))
         ttk.Entry(frame, textvariable=self.rep_old_var, width=12).pack(
             side="left", fill="x", expand=True)
-        self._label(frame, "为").pack(side="left", padx=8)
+        self._label(frame, t('为')).pack(side="left", padx=8)
         ttk.Entry(frame, textvariable=self.rep_new_var, width=12).pack(
             side="left", fill="x", expand=True)
         self._count_cb(body, self.count_rep_var, 5)
 
-        frame = rule_row(6, "位置替换：")
-        self._label(frame, "从第").pack(side="left")
+        frame = rule_row(6, t('位置替换：'))
+        self._label(frame, t('从第')).pack(side="left")
         ttk.Entry(frame, textvariable=self.pos_start_var, width=4).pack(
             side="left", padx=4)
-        self._label(frame, "位到第").pack(side="left")
+        self._label(frame, t('位到第')).pack(side="left")
         ttk.Entry(frame, textvariable=self.pos_end_var, width=4).pack(
             side="left", padx=4)
-        self._label(frame, "位，替换为").pack(side="left", padx=(4, 4))
+        self._label(frame, t('位，替换为')).pack(side="left", padx=(4, 4))
         ttk.Entry(frame, textvariable=self.pos_txt_var, width=10).pack(
             side="left", fill="x", expand=True)
         self._count_cb(body, self.count_pos_var, 6)
@@ -1202,15 +1648,15 @@ class App:
         rule_card.fit_height()
 
         # --- 预览卡片 ---
-        self._label(outer, "实时预览：", size=15, weight="bold",
+        self._label(outer, t('实时预览：'), size=15, weight="bold",
                     bg="window").pack(anchor="w", pady=(16, 8))
         # --- 底部：撤销（左，次要），执行重命名（右，主按钮） ---
         btn_frame = tk.Frame(outer, bg=palette["window"])
         btn_frame.pack(side="bottom", fill="x", pady=(14, 0))
-        AppleButton(btn_frame, "撤销上一步 (⌘Z)", command=self.do_undo,
+        AppleButton(btn_frame, t('撤销上一步 (⌘Z)'), command=self.do_undo,
                     kind="secondary", palette=palette, bg=palette["window"],
                     height=38).pack(side="left")
-        AppleButton(btn_frame, "执行重命名", command=self.do_rename,
+        AppleButton(btn_frame, t('执行重命名'), command=self.do_rename,
                     kind="primary", palette=palette, bg=palette["window"],
                     height=38, min_width=176).pack(side="right")
 
@@ -1221,11 +1667,11 @@ class App:
         preview_body.columnconfigure(0, weight=1)
 
         self.preview_tree = ttk.Treeview(
-            preview_body, columns=("原文件名", "新文件名"), show="headings", height=8)
-        self.preview_tree.heading("原文件名", text="原文件名")
-        self.preview_tree.heading("新文件名", text="新文件名")
-        self.preview_tree.column("原文件名", width=325)
-        self.preview_tree.column("新文件名", width=325)
+            preview_body, columns=(t('原文件名'), t('新文件名')), show="headings", height=8)
+        self.preview_tree.heading(t('原文件名'), text=t('原文件名'))
+        self.preview_tree.heading(t('新文件名'), text=t('新文件名'))
+        self.preview_tree.column(t('原文件名'), width=325)
+        self.preview_tree.column(t('新文件名'), width=325)
         self.preview_tree.grid(row=0, column=0, sticky="nsew")
 
         self.scrollbar = ttk.Scrollbar(preview_body, orient="vertical",
@@ -1269,7 +1715,7 @@ class App:
     def _count_cb(self, parent, var, row):
         # 点击后不在这里同步算预览：同步计算会阻塞 Tk，勾选状态要等算完才画出来，
         # 看起来就像"点一下没反应、要点好几下"。改为异步（见 _refresh_async）。
-        checkbox = AppleCheckbutton(parent, "应用计数", var,
+        checkbox = AppleCheckbutton(parent, t('应用计数'), var,
                                     command=self._refresh_async,
                                     palette=self.palette,
                                     bg=self.palette["card"])
@@ -1296,7 +1742,7 @@ class App:
 
     def _update_divider_position(self, _event=None):
         try:
-            col_width = self.preview_tree.column("原文件名", "width")
+            col_width = self.preview_tree.column(t('原文件名'), "width")
             heading_h = self._heading_height()
             self._divider.place(x=col_width, y=heading_h, width=1,
                                 relheight=1.0, height=-heading_h)
@@ -1309,8 +1755,8 @@ class App:
             tree_width = self.preview_tree.winfo_width()
             target = event.x + self._divider.winfo_x()
             target = max(100, min(tree_width - 100, target))
-            self.preview_tree.column("原文件名", width=target)
-            self.preview_tree.column("新文件名", width=tree_width - target)
+            self.preview_tree.column(t('原文件名'), width=target)
+            self.preview_tree.column(t('新文件名'), width=tree_width - target)
             self._update_divider_position()
         except tk.TclError:
             pass
@@ -1436,19 +1882,19 @@ class App:
     def _refresh_status(self, rows):
         if not self.files:
             return
-        parts = ["已导入 %d 个文件" % len(self.files)]
+        parts = [t('已导入 {0} 个文件', len(self.files))]
         conflicts = sum(1 for _old, _new, reason in rows if reason)
         if conflicts:
-            parts.append("🔴 %d 处命名冲突" % conflicts)
+            parts.append(t('🔴 {0} 处命名冲突', conflicts))
         if len(rows) > MAX_PREVIEW_ROWS:
-            parts.append("仅预览前 %d 条" % MAX_PREVIEW_ROWS)
+            parts.append(t('仅预览前 {0} 条', MAX_PREVIEW_ROWS))
         if self.enable_count_var.get() and not counter_is_valid(self.count_start_var.get()):
-            parts.append("⚠️ 起始数字无效，按 1 处理")
+            parts.append(t('⚠️ 起始数字无效，按 1 处理'))
         if not self.enable_count_var.get() and any(
                 var.get() for var in (self.count_prefix_var, self.count_suffix_var,
                                       self.count_insert_var, self.count_rep_var,
                                       self.count_pos_var)):
-            parts.append("计数未启用，{n} 不替换")
+            parts.append(t('计数未启用，{n} 不替换'))
         self.status_var.set(" | ".join(parts))
 
     # ---------- 导入 ----------
@@ -1460,7 +1906,7 @@ class App:
         if not paths:
             return
         self._busy = True
-        self.status_var.set("正在读取文件…")
+        self.status_var.set(t('正在读取文件…'))
         self._load_seq += 1
         seq = self._load_seq
 
@@ -1525,7 +1971,7 @@ class App:
 
         from tkinter import filedialog
         try:
-            return list(filedialog.askopenfilenames(title="选择文件"))
+            return list(filedialog.askopenfilenames(title=t('选择文件')))
         finally:
             self._refocus_main_window()
 
@@ -1578,14 +2024,14 @@ class App:
             return
         self._busy = False
         if error is not None:
-            self.status_var.set("读取失败")
-            messagebox.showerror("读取失败", "无法读取所选内容：\n%s" % error)
+            self.status_var.set(t('读取失败'))
+            messagebox.showerror(t('读取失败'), t('无法读取所选内容：\n{0}', error))
             return
         if not entries:
             self.files = []
             self.last_preview = []
             self._render_preview([])
-            self.status_var.set("未导入任何文件")
+            self.status_var.set(t('未导入任何文件'))
             return
         self.files = entries
         self._refresh_preview()
@@ -1635,7 +2081,7 @@ class App:
         if not entries:
             self.last_preview = []
             self._render_preview([])
-            self.status_var.set("未导入任何文件")
+            self.status_var.set(t('未导入任何文件'))
             return
         self._refresh_preview()
 
@@ -1719,7 +2165,7 @@ class App:
         if self._closed or self._busy:
             return
         if not self.files:
-            messagebox.showwarning("提示", "请先导入文件或文件夹")
+            messagebox.showwarning(t('提示'), t('请先导入文件或文件夹'))
             return
 
         planned, conflicts = plan_renames(
@@ -1728,14 +2174,14 @@ class App:
             self._report_conflicts(conflicts)
             return
         if not planned:
-            messagebox.showinfo("提示", "文件名未发生变化")
+            messagebox.showinfo(t('提示'), t('文件名未发生变化'))
             return
 
         self._busy = True
         try:
             pairs = execute_renames(planned)
         except RenameError as exc:
-            messagebox.showerror("重命名失败", str(exc))
+            messagebox.showerror(t('重命名失败'), str(exc))
             self._reload_from_disk()
             return
         finally:
@@ -1743,7 +2189,7 @@ class App:
 
         self._push_undo(pairs)
         self._reload_from_disk()
-        messagebox.showinfo("完成", "已成功重命名 %d 个文件" % len(pairs))
+        messagebox.showinfo(t('完成'), t('已成功重命名 {0} 个文件', len(pairs)))
 
     def _report_conflicts(self, conflicts):
         limit = 20
@@ -1755,12 +2201,10 @@ class App:
                 detail = CONFLICT_DESC.get(conflict.reason, conflict.reason)
             lines.append("· %s → %s（%s）" % (conflict.entry.name, conflict.new_name, detail))
         if len(conflicts) > limit:
-            lines.append("…另有 %d 个冲突未列出（共 %d 个）"
-                         % (len(conflicts) - limit, len(conflicts)))
+            lines.append(t('…另有 {0} 个冲突未列出（共 {1} 个）', len(conflicts) - limit, len(conflicts)))
         messagebox.showerror(
-            "无法重命名",
-            "以下 %d 个文件存在命名冲突，已取消本次操作（未改动任何文件）：\n\n%s"
-            % (len(conflicts), "\n".join(lines)))
+            t('无法重命名'),
+            t('以下 {0} 个文件存在命名冲突，已取消本次操作（未改动任何文件）：\n\n{1}', len(conflicts), "\n".join(lines)))
 
     def _push_undo(self, pairs):
         self._undo_stack.append(list(pairs))
@@ -1771,7 +2215,7 @@ class App:
         if self._closed or self._busy:
             return
         if not self._undo_stack:
-            messagebox.showinfo("提示", "没有可撤销的操作")
+            messagebox.showinfo(t('提示'), t('没有可撤销的操作'))
             return
 
         pairs = self._undo_stack[-1]
@@ -1782,7 +2226,7 @@ class App:
         if not restorable:
             self._undo_stack.pop()
             messagebox.showinfo(
-                "撤销完成", "没有可恢复的文件，跳过 %d 个（文件已不在）" % skipped)
+                t('撤销完成'), t('没有可恢复的文件，跳过 {0} 个（文件已不在）', skipped))
             self._reload_from_disk()
             return
 
@@ -1802,16 +2246,16 @@ class App:
             execute_renames(planned)
         except RenameError as exc:
             # execute_renames 已回滚，磁盘保持撤销前状态；保留撤销栈以便处理冲突后重试
-            messagebox.showerror("撤销未完成", "本次撤销未执行：\n%s" % exc)
+            messagebox.showerror(t('撤销未完成'), t('本次撤销未执行：\n{0}', exc))
             self._reload_from_disk()
             return
         finally:
             self._busy = False
 
         self._undo_stack.pop()
-        extra = "，跳过 %d 个（文件已不在）" % skipped if skipped else ""
-        messagebox.showinfo("撤销完成",
-                            "已成功恢复 %d 个文件%s" % (len(restorable), extra))
+        extra = t('，跳过 {0} 个（文件已不在）', skipped) if skipped else ""
+        messagebox.showinfo(t('撤销完成'),
+                            t('已成功恢复 {0} 个文件{1}', len(restorable), extra))
         self._reload_from_disk()
 
     # ---------- 生命周期 ----------
@@ -1826,8 +2270,8 @@ class App:
         self._error_guard = True
         try:
             messagebox.showerror(
-                "程序出错",
-                "%s: %s\n\n操作已中止，未对文件做进一步修改。" % (exc_type.__name__, exc_value))
+                t('程序出错'),
+                t('{0}: {1}\n\n操作已中止，未对文件做进一步修改。', exc_type.__name__, exc_value))
         except Exception:  # noqa: BLE001 - 兜底，避免二次异常
             pass
         finally:
@@ -1855,11 +2299,14 @@ class App:
             pass
 
 
-def create_app(root=None):
-    """创建应用实例；未传 root 时自行创建 Tk 根窗口（供测试/脚本使用）。"""
+def create_app(root=None, settings=None):
+    """创建应用实例；未传 root 时自行创建 Tk 根窗口（供测试/脚本使用）。
+    settings 可注入语言/颜色（测试用），不传则读用户配置目录。
+    Create the app; settings may inject language/appearance for tests,
+    otherwise they are read from the user config directory."""
     if root is None:
         root = tk.Tk()
-    return App(root)
+    return App(root, settings=settings)
 
 
 def main():

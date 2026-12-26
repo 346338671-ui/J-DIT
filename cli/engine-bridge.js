@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // J-DIT CLI ↔ engine 桥：stdin 读 JSON {op, args}，stdout 输出 JSON。
 // 不修改 engine 本身，只调用 engine/jdit-engine.js 导出的函数。
+// J-DIT CLI <-> engine bridge: read JSON {op, args} on stdin, write JSON on stdout. Does not
+// modify the engine; only calls functions exported by engine/jdit-engine.js.
 const path = require('path');
 const engine = require(path.join(__dirname, '..', 'engine', 'jdit-engine.js'));
 
@@ -21,7 +23,7 @@ async function main() {
   try {
     req = JSON.parse(input || '{}');
   } catch (e) {
-    process.stdout.write(JSON.stringify({ ok: false, error: 'bridge 输入不是合法 JSON: ' + e.message }) + '\n');
+    process.stdout.write(JSON.stringify({ ok: false, error: 'bridge 输入不是合法 JSON / bridge input is not valid JSON: ' + e.message }) + '\n');
     return;
   }
   const { op, args } = req;
@@ -40,7 +42,7 @@ async function main() {
     else if (op === 'report-xlsx') result = reportXlsx(a.rows, a.out, a.sheet);
     else if (op === 'material') result = await engine.materialIndex(a.csv, a.out);
     else if (op === 'verify') result = engine.verifyFiles(a.source, a.target, a.mode || 'hash');
-    else throw new Error('未知 op: ' + op);
+    else throw new Error('未知 op / unknown op: ' + op);
     process.stdout.write(JSON.stringify({ ok: true, result }) + '\n');
   } catch (e) {
     process.stdout.write(JSON.stringify({ ok: false, error: String((e && e.message) || e) }) + '\n');

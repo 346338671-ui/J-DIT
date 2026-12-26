@@ -3,6 +3,9 @@
 
 改完 CHANGELOG.md 忘了跑 tools/sync-changelog.py，这里会红——
 没写日志/没注入不算交付完成（2026-12-24 Jamie 定）。
+Changelog regression: CHANGELOG.md single source of truth, embedded HTML copy in sync, CLI
+viewing. Editing CHANGELOG.md without rerunning tools/sync-changelog.py reddens here - no
+changelog entry / no injection means not delivered (Jamie, 2026-12-24).
 """
 import json
 import os
@@ -24,7 +27,17 @@ class TestChangelog(unittest.TestCase):
         self.assertIsNotNone(m, 'HTML 里找不到更新日志内嵌副本标记')
         self.assertEqual(json.loads(m.group(1)), md,
                          '内嵌副本与 CHANGELOG.md 不一致，跑 python3 tools/sync-changelog.py')
+        # 英文版内嵌副本与 CHANGELOG.en.md 一致（第 3 批：弹窗随语言切换）
+        # Embedded English copy matches CHANGELOG.en.md (batch 3: dialog follows language).
+        md_en = (ROOT / 'CHANGELOG.en.md').read_text(encoding='utf-8')
+        m_en = re.search(r'/\*__JDIT_CHANGELOG_EN_START__\*/\s*("(?:[^"\\]|\\.)*")\s*'
+                         r'/\*__JDIT_CHANGELOG_EN_END__\*/', html)
+        self.assertIsNotNone(m_en, 'HTML 里找不到英文更新日志内嵌副本标记')
+        self.assertEqual(json.loads(m_en.group(1)), md_en,
+                         '英文内嵌副本与 CHANGELOG.en.md 不一致，跑 python3 tools/sync-changelog.py')
+        self.assertIn('JDIT_CHANGELOG_EN_MD', html)
         # 入口在数据菜单，弹窗可滚动
+        # Entry lives in the Data menu; dialog scrolls.
         self.assertIn('更新日志 Changelog', html)
         self.assertIn('id="changelogContent"', html)
         self.assertIn('overflow-y: auto', html)
@@ -43,6 +56,8 @@ class TestChangelog(unittest.TestCase):
         data = json.loads(proc.stdout)
         self.assertTrue(data['result']['latest'].startswith('## '))
         # 最新段可能是只有 WIP 的「未发布」，JD-ID 在已发布段里核对全文
+        # Latest section may be a WIP-only Unreleased; JD-ID checked against the full released
+        # text.
         md = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
         self.assertIn(data['result']['latest'].splitlines()[0], md)
         self.assertIn('JD-ID', md)

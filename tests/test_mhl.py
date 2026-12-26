@@ -2,6 +2,8 @@
 """ASC MHL v2.0 生成/解析/校验测试。
 
 运行：python3 -m unittest tests.test_mhl -v（项目根目录）
+ASC MHL v2.0 generate/parse/verify tests. Run: python3 -m unittest tests.test_mhl -v (project
+root).
 """
 import hashlib
 import json
@@ -45,7 +47,7 @@ class MhlTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         r = data["result"]
         self.assertEqual(r["generation"], 1)
-        self.assertEqual(r["files"], 2)  # .DS_Store 被忽略
+        self.assertEqual(r["files"], 2)  # .DS_Store 被忽略 / .DS_Store ignored
         self.assertTrue(os.path.basename(r["manifest"]).startswith("0001_"))
         self.assertTrue(os.path.isfile(r["chain"]))
 
@@ -65,6 +67,7 @@ class MhlTest(unittest.TestCase):
         self.assertTrue(data["result"]["pass"])
 
         # 改一字节（同大小）→ 哈希不符
+        # Flip one byte (same size) -> hash mismatch
         with open(os.path.join(self.media, "a&b.mov"), "wb") as f:
             f.write(b"hellx")
         proc, data = self.run_json("verify", "mhl", "check",
@@ -73,6 +76,7 @@ class MhlTest(unittest.TestCase):
         self.assertEqual(data["result"]["hashDiff"], ["a&b.mov"])
 
         # 多出文件 → 不通过
+        # Extra file -> fail
         with open(os.path.join(self.media, "a&b.mov"), "wb") as f:
             f.write(b"hello")
         with open(os.path.join(self.media, "extra.mov"), "wb") as f:

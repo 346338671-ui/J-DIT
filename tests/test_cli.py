@@ -2,6 +2,8 @@
 """J-DIT CLI P0+P1+P2 测试：subprocess 跑 ./jdit，样本只读，输出写临时目录。
 
 运行：python3 -m unittest tests.test_cli -v   （项目根目录）
+J-DIT CLI P0+P1+P2 tests: subprocess ./jdit, samples read-only, output to temp dirs. Run:
+python3 -m unittest tests.test_cli -v (project root).
 """
 import json
 import os
@@ -87,6 +89,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 3)
 
     # ---- engine 命令 ----
+    # engine commands
     def test_sheets_merge_smoke(self):
         out = self.out("merged.csv")
         proc, data = self.run_json(
@@ -94,10 +97,10 @@ class CliTest(unittest.TestCase):
             "--script", os.path.join(SMOKE, "01-场记单-合成测试.csv"),
             "--camera", os.path.join(SMOKE, "02-摄影场记单-合成测试.csv"),
             "--out", out)
-        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)  # 有未匹配
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)  # 有未匹配 / has unmatched
         r = data["result"]
         self.assertEqual((r["script"], r["camera"]), (3, 3))
-        self.assertEqual(r["merged"], 4)  # 2 匹配 + 1 仅场记 + 1 仅摄影
+        self.assertEqual(r["merged"], 4)  # 2 匹配 + 1 仅场记 + 1 仅摄影 / 2 matched + 1 script-only + 1 camera-only
         self.assertEqual(len(r["unmatched"]), 2)
         statuses = sorted(u["status"] for u in r["unmatched"])
         self.assertTrue(any("script" in s for s in statuses), statuses)
@@ -106,6 +109,8 @@ class CliTest(unittest.TestCase):
         self.assertGreater(os.path.getsize(out), 0)
 
     # 真实剧组样本不随公开仓发布，合并回归由合成样本 test_sheets_merge_smoke 覆盖。
+    # Real production samples do not ship with the public repo; merge regression is covered by
+    # synthetic test_sheets_merge_smoke.
 
     def test_silverstack_export_and_material_build(self):
         ss = self.out("silverstack.csv")
@@ -115,6 +120,8 @@ class CliTest(unittest.TestCase):
             "--camera", os.path.join(SMOKE, "02-摄影场记单-合成测试.csv"),
             "--out", ss, "--date", "2026-12-18")
         # 合成样本有 2 条未匹配，收紧后导出也报异常（退出码 1）并给清单
+        # Synthetic sample has 2 unmatched; tightened export also reports anomalies (exit 1) with
+        # a list.
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertEqual(len(data["result"]["unmatched"]), 2)
         self.assertGreater(os.path.getsize(ss), 0)
@@ -143,7 +150,7 @@ class CliTest(unittest.TestCase):
         proc, _ = self.run_json(*args)
         self.assertEqual(proc.returncode, 4)
         with open(out) as f:
-            self.assertEqual(f.read(), "old")  # 没被覆盖
+            self.assertEqual(f.read(), "old")  # 没被覆盖 / not covered
         proc, _ = self.run_json(*args, "--force")
         self.assertIn(proc.returncode, (0, 1))
         self.assertGreater(os.path.getsize(out), 3)
@@ -163,6 +170,7 @@ class CliTest(unittest.TestCase):
         self.assertTrue(data["result"]["pass"])
         self.assertEqual(data["result"]["ok"], 2)
         # 同大小篡改：size 模式查不出，hash 模式必须查出
+        # Same-size tampering: size mode cannot see it, hash mode must.
         with open(os.path.join(dst, "a.txt"), "wb") as f:
             f.write(b"hello JDIT")
         proc, data = self.run_json("verify", "compare", "--source", src, "--target", dst,
@@ -171,6 +179,7 @@ class CliTest(unittest.TestCase):
         self.assertFalse(data["result"]["pass"])
         self.assertEqual(data["result"]["hashDiff"], ["a.txt"])
         # 目标多出文件也判不通过（收紧判定）
+        # Extra files in target also fail (tightened verdict).
         with open(os.path.join(dst, "a.txt"), "wb") as f:
             f.write(b"hello jdit")
         with open(os.path.join(dst, "extra.txt"), "wb") as f:
@@ -196,7 +205,7 @@ class CliTest(unittest.TestCase):
                                    "--count-prefix", "--out", plan)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(data["result"]["planned"], 2)
-        self.assertEqual(sorted(os.listdir(d)), ["a.txt", "b.txt"])  # plan 不改文件
+        self.assertEqual(sorted(os.listdir(d)), ["a.txt", "b.txt"])  # plan 不改文件 / plan changes no files
         self.assertTrue(os.path.isfile(plan))
 
         proc, data = self.run_json("rename", "apply", "--plan", plan)
@@ -221,13 +230,14 @@ class CliTest(unittest.TestCase):
         d = self.make_files(["a.txt", "Xa.txt"], dirname="conflict")
         plan = self.out("conflict-plan.json")
         # a.txt -> Xa.txt 与已有文件冲突
+        # a.txt -> Xa.txt collides with an existing file
         proc, data = self.run_json("rename", "plan", os.path.join(d, "a.txt"),
                                    "--prefix", "X", "--out", plan)
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertGreaterEqual(data["result"]["conflicts"], 1)
         proc, data = self.run_json("rename", "apply", "--plan", plan)
         self.assertEqual(proc.returncode, 4)
-        self.assertEqual(sorted(os.listdir(d)), ["Xa.txt", "a.txt"])  # 没改
+        self.assertEqual(sorted(os.listdir(d)), ["Xa.txt", "a.txt"])  # 没改 / unchanged
 
     def test_rename_plan_tamper_refused(self):
         d = self.make_files(["c.txt"], dirname="tamper")
@@ -265,6 +275,7 @@ P1_COMMANDS = ["sheets inspect", "sheets map save", "sheets map list", "sheets m
 
 class CliP1Test(unittest.TestCase):
     # 复用 CliTest 的夹具/运行助手，但不重复跑 P0 用例
+    # Reuse CliTest fixtures/runner without re-running P0 cases.
     setUp = CliTest.setUp
     tearDown = CliTest.tearDown
     run_cli = CliTest.run_cli
@@ -299,6 +310,7 @@ class CliP1Test(unittest.TestCase):
         proc, data = self.run_json("sheets", "map", "show", "--name", "测试组")
         self.assertEqual(data["result"]["preset"]["script"]["scene"], 0)
         # 同名无 --force 拒绝覆盖
+        # Same name without --force: refuse overwrite
         proc, _ = self.run_json("sheets", "map", "save", "--name", "测试组",
                                 "--script-map", "scene=0")
         self.assertEqual(proc.returncode, 4)
@@ -309,7 +321,7 @@ class CliP1Test(unittest.TestCase):
             "--script", os.path.join(SMOKE, "01-场记单-合成测试.csv"),
             "--camera", os.path.join(SMOKE, "02-摄影场记单-合成测试.csv"),
             "--out", out, "--map-preset", "测试组")
-        self.assertEqual(proc.returncode, 1)  # 仍有未匹配
+        self.assertEqual(proc.returncode, 1)  # 仍有未匹配 / still unmatched
         self.assertEqual(data["result"]["merged"], 4)
 
     def write_merged(self, name="merged.csv", extra_rows=()):
@@ -341,6 +353,8 @@ class CliP1Test(unittest.TestCase):
 
     def test_ok_list_and_drylab(self):
         # 口径（2026-12-21 定版）：KEEP 算 OK、带斜杠组合也进；BOOK 含 OK 子串不算
+        # Basis (settled 2026-12-21): KEEP counts as OK, slash combos included; BOOK containing OK
+        # as substring does not.
         merged = self.write_merged(extra_rows=[
             "matched,1,2,2,A001C004,A001,C004,A,KEEP,保一条,,35mm,800,2.8,24,",
             "matched,1,2,3,A001C005,A001,C005,A,ng/ok,组合,,35mm,800,2.8,24,",
@@ -357,7 +371,7 @@ class CliP1Test(unittest.TestCase):
             text = f.read()
         for clip in ("A001C001", "A001C002", "A001C004", "A001C005", "A001C006"):
             self.assertIn(clip, text)
-        for clip in ("A001C003", "A001C007", "A001C008"):  # NG / BOOK / 空
+        for clip in ("A001C003", "A001C007", "A001C008"):  # NG / BOOK / 空 / NG / BOOK / empty
             self.assertNotIn(clip, text)
 
         dry = self.out("drylab.csv")
@@ -369,6 +383,7 @@ class CliP1Test(unittest.TestCase):
             self.assertIn("Drylab Set Report", f.readline())
 
         # Silverstack CSV 无 OK/KP 时明确报错，不假装成功
+        # Silverstack CSV without OK/KP errors explicitly, never fakes success.
         proc, data = self.run_json(
             "sheets", "export", "ok-list",
             "--csv", os.path.join(SMOKE, "03-Silverstack导出-合成测试.csv"),
@@ -386,6 +401,7 @@ class CliP1Test(unittest.TestCase):
         self.assertEqual((r["added"], r["duplicates"], r["total"]), (2, 0, 2))
         self.assertGreater(os.path.getsize(xlsx), 0)
         # 重复 append 同一天同文件：幂等，全部算重复
+        # Re-append same day, same file: idempotent, all duplicates.
         proc, data = self.run_json("material", "append", "--day", "2026-12-18",
                                    "--csv", csv_file)
         self.assertEqual(proc.returncode, 0)
@@ -448,7 +464,7 @@ class CliP1Test(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertTrue(data["result"]["pass"])
         with open(os.path.join(root, "a.txt"), "wb") as f:
-            f.write(b"hello JDIT")  # 同大小篡改
+            f.write(b"hello JDIT")  # 同大小篡改 / same-size tampering
         proc, data = self.run_json("verify", "mhl", "check", "--mhl", mhl, "--dir", root)
         self.assertEqual(proc.returncode, 1)
         self.assertEqual(data["result"]["hashDiff"], ["a.txt"])
@@ -479,7 +495,7 @@ class CliP1Test(unittest.TestCase):
         keys = [p["key"] for p in data["result"]["profiles"]]
         for k in ("display", "logc4", "logc3", "slog3", "log3g10", "dlog"):
             self.assertIn(k, keys)
-        img = self.out("A001C001.png")  # Sony 命名 → auto 应识别 slog3
+        img = self.out("A001C001.png")  # Sony 命名 → auto 应识别 slog3 / Sony naming -> auto should detect slog3
         Image.new("RGB", (64, 64), (105, 105, 105)).save(img)
         proc, data = self.run_json("analyze", "image", img)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -507,6 +523,7 @@ class CliP1Test(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assertTrue(any(b["path"] == backup for b in data["result"]["backups"]))
         # 删掉预设后恢复
+        # Delete preset, then restore
         os.remove(os.path.join(self.state, "presets", "备份组.json"))
         proc, data = self.run_json("backup", "restore", backup)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -555,6 +572,7 @@ class CliP2Test(unittest.TestCase):
     def test_project_day_flow(self):
         proj = self.out("proj")
         # 无当前项目时 day create 明确报错
+        # day create with no current project errors explicitly
         proc, _ = self.run_json("day", "create", "--date", "2026-12-18")
         self.assertEqual(proc.returncode, 2)
         proc, data = self.run_json("project", "init", proj, "--name", "测试片")
@@ -563,6 +581,7 @@ class CliP2Test(unittest.TestCase):
         for sub in ("days", "presets", "exports", "material"):
             self.assertTrue(os.path.isdir(os.path.join(proj, sub)), sub)
         # 重复 init 拒绝覆盖清单
+        # Repeated init refuses to overwrite the manifest
         proc, _ = self.run_json("project", "init", proj, "--name", "测试片")
         self.assertEqual(proc.returncode, 4)
         proc, data = self.run_json("project", "open", proj)
@@ -576,6 +595,7 @@ class CliP2Test(unittest.TestCase):
             self.assertTrue(os.path.isdir(os.path.join(day_dir, sub)), sub)
         self.assertTrue(os.path.isfile(os.path.join(day_dir, "day.json")))
         # 再次 create 幂等不覆盖
+        # Re-create is idempotent, no overwrite
         proc, data = self.run_json("day", "create", "--date", "2026-12-18")
         self.assertEqual(proc.returncode, 0)
         self.assertTrue(data["result"]["existed"])
@@ -611,6 +631,7 @@ class CliP2Test(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assertEqual(data["result"]["id"], done[0]["id"])
         # 已结束任务拒绝取消
+        # Finished job refuses cancellation
         proc, _ = self.run_json("jobs", "cancel", done[0]["id"])
         self.assertEqual(proc.returncode, 4)
         proc, _ = self.run_json("jobs", "status", "不存在的id")
@@ -624,7 +645,7 @@ class CliP2Test(unittest.TestCase):
             generated = f.read()
         with open(os.path.join(ROOT, "cli", "SKILL.md"), encoding="utf-8") as f:
             committed = f.read()
-        self.assertEqual(generated, committed)  # 注册表与 SKILL.md 同步校验
+        self.assertEqual(generated, committed)  # 注册表与 SKILL.md 同步校验 / registry vs SKILL.md sync check
         self.assertIn("analyze batch", generated)
         self.assertIn("不生成日报", generated)
 
@@ -642,7 +663,7 @@ class CliP2Test(unittest.TestCase):
             f.write(b"not image")
         out = self.out("batch.json")
         proc, data = self.run_json("analyze", "batch", stills, "--out", out)
-        self.assertEqual(proc.returncode, 1)  # bad.png 失败清单弹人工
+        self.assertEqual(proc.returncode, 1)  # bad.png 失败清单弹人工 / bad.png failure list escalates to human
         r = data["result"]
         self.assertEqual((r["images"], r["analyzed"], len(r["failed"])), (2, 1, 1))
         self.assertTrue(os.path.isfile(out))
@@ -654,18 +675,23 @@ class CliP2Test(unittest.TestCase):
         empty = self.out("empty")
         os.makedirs(empty)
         proc, _ = self.run_json("analyze", "batch", empty, "--out", self.out("e.json"))
-        self.assertEqual(proc.returncode, 3)  # 0 张图明确报错
+        self.assertEqual(proc.returncode, 3)  # 0 张图明确报错 / zero images errors explicitly
         # 本机无达芬奇脚本接口时明确报错退出 3，不假成功
+        # No DaVinci scripting API on this machine: explicit error, exit 3, no fake success.
         proc, data = self.run_json("analyze", "resolve-current")
         if proc.returncode != 0:
             self.assertEqual(proc.returncode, 3)
             self.assertIn("达芬奇", data["error"]["message"])
-            self.assertIn("候选库", data["error"]["message"])  # 报错说清尝试的路径
+            self.assertIn("候选库", data["error"]["message"])  # 报错说清尝试的路径 / error states the paths tried
 
 
 class ResolveScriptEnvTest(unittest.TestCase):
     """resolve-current 的达芬奇脚本路径选择：Studio 优先、尊重有效环境变量、纠正无效的。
-    回归 2026-12-18 作者 Mac（Studio 版）dlopen 普通版路径失败。"""
+    回归 2026-12-18 作者 Mac（Studio 版）dlopen 普通版路径失败。
+    resolve-current DaVinci scripting path choice: Studio first, respect valid env vars, correct
+    invalid ones. Regression for 2026-12-18 author Mac (Studio) dlopen failing on the
+    free-edition path.
+    """
 
     @classmethod
     def setUpClass(cls):

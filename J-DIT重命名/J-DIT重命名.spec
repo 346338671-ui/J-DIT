@@ -7,6 +7,11 @@
 #
 # 相对路径（'J-DIT重命名.py'、'J-DIT重命名.icns'）以运行 pyinstaller 时的工作目录为准，
 # 因此必须在项目根目录执行（scripts/build.sh 会自动 cd 到项目根目录）。
+# PyInstaller spec: J-DIT Rename (macOS / arm64). Direct use:
+# pyinstaller J-DIT重命名.spec; output dirs overridable via --distpath/--workpath;
+# version overridable via BR_APP_VERSION (used by scripts/build.sh --version).
+# Relative paths resolve against the cwd when pyinstaller runs, so run it from
+# the project root (scripts/build.sh cds there automatically).
 
 import os
 
@@ -20,6 +25,10 @@ APP_VERSION = os.environ.get('BR_APP_VERSION', '1.1.0')
 #  - NSHighResolutionCapable：Retina 高分辨率
 #  - LSMinimumSystemVersion：macOS 11.0+
 #  - NSHumanReadableCopyright：按需求留空
+# Info.plist fixes: CFBundleIdentifier (old bundle used a Chinese name, not valid
+# reverse-DNS -> com.jamie.jditrenamer); version strings (old bundle was 0.0.0 ->
+# explicit 1.1.0 / 1); NSHighResolutionCapable (Retina); LSMinimumSystemVersion
+# macOS 11.0+; NSHumanReadableCopyright left empty per requirement.
 INFO_PLIST = {
     'CFBundleIdentifier': BUNDLE_ID,
     'CFBundleShortVersionString': APP_VERSION,
@@ -47,6 +56,9 @@ pyz = PYZ(a.pure)
 
 # arm64 原生包：target_arch='arm64'（python.org 的 python3.10 是 universal2，含 arm64 slice）
 # upx=False：UPX 压缩会破坏 arm64 Mach-O 签名/加载，macOS 上必须关闭。
+# Native arm64 bundle: target_arch='arm64' (python.org python3.10 is universal2
+# with an arm64 slice). upx=False: UPX breaks arm64 Mach-O signing/loading and
+# must stay off on macOS.
 exe = EXE(
     pyz,
     a.scripts,

@@ -10,6 +10,15 @@
   - 顶层会执行 Tk()/mainloop()/main()（导入即建窗口，违反契约）→ V1ContractViolation；
   - 语法错误 / 缺必需符号 → V1ContractViolation（测试失败并立刻反馈给 lead）。
 * 差分测试两侧共用同一份「规范 case」，分别适配为 v0 的 kwargs 和 v1 的 NamingRule。
+J-DIT Rename v0/v1 test shared utilities (stdlib only). Design: never import original/ v0
+snapshot (it builds a Tk root and mainloops at module top); instead ast.parse extracts only the
+_generate_new_name definition, compile/exec for the reference implementation (depends only on os
+and .get() variable objects; StubVar suffices). v1 loads per API_CONTRACT.md section 3 with
+static pre-checks: still v0 baseline (no NamingRule/generate_new_name, top-level Tk()) ->
+V1NotReady; top-level Tk()/mainloop()/main() (window on import, contract breach) ->
+V1ContractViolation; syntax errors / missing required symbols -> V1ContractViolation (fail fast
+to the lead). Differential tests share one canonical case set, adapted to v0 kwargs and v1
+NamingRule.
 """
 
 from __future__ import annotations
@@ -26,9 +35,12 @@ V0_PATH = PROJECT_ROOT / "original" / "批量重命名.v0.py"
 V1_PATH = PROJECT_ROOT / "J-DIT重命名.py"
 
 # App 运行环境（含 tkinter/AppKit）的解释器；契约测试优先用它，不存在时退回当前解释器。
+# Interpreter with the app runtime (tkinter/AppKit); contract tests prefer it, else fall back to
+# the current one.
 PYTHON = "/Library/Frameworks/Python.framework/Versions/3.10/bin/python3"
 
 # API_CONTRACT.md 第 3 节承诺的符号。
+# Symbols promised by API_CONTRACT.md section 3.
 V1_REQUIRED_ATTRS = (
     "NamingRule",
     "generate_new_name",
@@ -43,6 +55,7 @@ V1_REQUIRED_ATTRS = (
 )
 
 # v1 NamingRule 的字段（顺序与契约一致）。
+# v1 NamingRule fields (order matches the contract).
 RULE_FIELDS = (
     "prefix",
     "suffix",
@@ -64,9 +77,12 @@ RULE_FIELDS = (
 
 # ---------------------------------------------------------------------------
 # v0 reference：从原始源码 AST 中单独提取 _generate_new_name
+# v0 reference: extract _generate_new_name alone from the original source AST
 # ---------------------------------------------------------------------------
 class StubVar:
-    """tkinter.Variable 的最小替身：v0 的 _generate_new_name 只调用 .get()。"""
+    """tkinter.Variable 的最小替身：v0 的 _generate_new_name 只调用 .get()。
+    Minimal tkinter.Variable stand-in: v0 _generate_new_name only calls .get().
+    """
 
     __slots__ = ("_value",)
 
@@ -91,7 +107,9 @@ def _find_function_node(tree, name):
 
 
 def v0_generate_function():
-    """返回编译好的 v0 `_generate_new_name(filename, counter, **kwargs)`。"""
+    """返回编译好的 v0 `_generate_new_name(filename, counter, **kwargs)`。
+    Return the compiled v0 _generate_new_name(filename, counter, **kwargs).
+    """
     if "fn" in _V0_CACHE:
         return _V0_CACHE["fn"]
     if not V0_PATH.is_file():
@@ -104,10 +122,11 @@ def v0_generate_function():
             f"在 {V0_PATH} 中找不到 _generate_new_name 函数定义，无法构建 reference"
         )
     # 只保留该函数定义，重新编译执行（不执行模块顶层，不会建 Tk 窗口）。
+    # Keep only that function definition; recompile/exec (module top never runs, no Tk window).
     module_node = ast.Module(body=[fn_node], type_ignores=[])
     ast.fix_missing_locations(module_node)
     namespace = {"os": os, "StubVar": StubVar}
-    exec(compile(module_node, str(V0_PATH), "exec"), namespace)  # noqa: S102 - 测试用
+    exec(compile(module_node, str(V0_PATH), "exec"), namespace)  # noqa: S102 - 测试用 / noqa: S102 - test use
     fn = namespace["_generate_new_name"]
     _V0_CACHE["fn"] = fn
     _V0_CACHE["source"] = source
@@ -116,6 +135,7 @@ def v0_generate_function():
 
 # ---------------------------------------------------------------------------
 # 规范 case：同一个 case 分别适配 v0 kwargs / v1 NamingRule
+# Canonical case: one case adapted to v0 kwargs / v1 NamingRule
 # ---------------------------------------------------------------------------
 CASE_DEFAULTS = {
     "prefix": "",
@@ -134,6 +154,7 @@ CASE_DEFAULTS = {
     "count_replace": False,
     "count_pos": False,
     # v0 有、但对 {n} 判定无影响的开关；故意参与 fuzz，以固化「不参与」怪癖。
+    # Switches v0 has that do not affect {n}; fuzzed deliberately to pin the 'not involved' quirk.
     "enable_count": False,
 }
 
@@ -145,20 +166,23 @@ def make_case(**overrides):
 
 
 def v0_kwargs(case):
-    """把规范 case 适配成 v0 的 **kwargs（每个值都是带 .get() 的桩对象）。"""
+    """把规范 case 适配成 v0 的 **kwargs（每个值都是带 .get() 的桩对象）。
+    Adapt a canonical case to v0 **kwargs (every value a .get() stub).
+    """
     return {
         "prefix_var": StubVar(case["prefix"]),
         "suffix_var": StubVar(case["suffix"]),
         "insert_txt_var": StubVar(case["insert_text"]),
         "insert_target_var": StubVar(case["insert_target"]),
         # v0 只有 "之前"/"之后" 两种（其它值一律走「之后」分支）。
+        # v0 has only before/after (any other value takes the after branch).
         "insert_pos_option_var": StubVar("之后" if case["insert_after"] else "之前"),
         "rep_old_var": StubVar(case["replace_old"]),
         "rep_new_var": StubVar(case["replace_new"]),
         "pos_start_var": StubVar(case["pos_start"]),
         "pos_end_var": StubVar(case["pos_end"]),
         "pos_txt_var": StubVar(case["pos_text"]),
-        "count_start_var": StubVar("1"),  # generate_new_name 不读取它
+        "count_start_var": StubVar("1"),  # generate_new_name 不读取它 / generate_new_name never reads it
         "enable_count_var": StubVar(case["enable_count"]),
         "count_prefix_var": StubVar(case["count_prefix"]),
         "count_suffix_var": StubVar(case["count_suffix"]),
@@ -173,7 +197,9 @@ def v0_generate(case, filename, counter):
 
 
 def v1_rule(case):
-    """用 v1 模块的 NamingRule 构造规则（懒加载模块）。"""
+    """用 v1 模块的 NamingRule 构造规则（懒加载模块）。
+    Build a rule with the v1 module's NamingRule (lazy module load).
+    """
     module = load_v1()
     return module.NamingRule(**{field: case[field] for field in RULE_FIELDS})
 
@@ -185,7 +211,9 @@ def v1_generate(case, filename, counter, module=None):
 
 
 def describe_case(case, filename=None, counter=None):
-    """给失败用例生成完整、可直接复现的规则/文件名描述。"""
+    """给失败用例生成完整、可直接复现的规则/文件名描述。
+    Full, directly reproducible rule/filename description for a failing case.
+    """
     parts = []
     if filename is not None:
         parts.append(f"filename={filename!r}")
@@ -215,13 +243,19 @@ def format_mismatch(case, filename, counter, expected, actual):
 
 # ---------------------------------------------------------------------------
 # v1 模块加载 + 静态契约检查
+# v1 module loading + static contract checks
 # ---------------------------------------------------------------------------
 class V1NotReady(Exception):
-    """J-DIT重命名.py 尚未落地为 v1（当前仍是 v0 基线）。测试应 skip。"""
+    """J-DIT重命名.py 尚未落地为 v1（当前仍是 v0 基线）。测试应 skip。
+    Rename module not yet landed as v1 (still v0 baseline). Tests should skip.
+    """
 
 
 class V1ContractViolation(Exception):
-    """J-DIT重命名.py 已改动但违反契约（语法错误/顶层建 Tk/缺符号）。测试应 FAIL。"""
+    """J-DIT重命名.py 已改动但违反契约（语法错误/顶层建 Tk/缺符号）。测试应 FAIL。
+    Rename module changed but breaks the contract (syntax error / top-level Tk / missing
+    symbols). Tests should FAIL.
+    """
 
 
 _V1_CACHE = {}
@@ -244,7 +278,10 @@ def _is_main_guard(node):
 
 
 def _module_level_calls(tree):
-    """收集 import 时真正会执行到的调用（跳过函数/类定义体与 __main__ 守卫体）。"""
+    """收集 import 时真正会执行到的调用（跳过函数/类定义体与 __main__ 守卫体）。
+    Collect calls that truly execute at import (skip function/class bodies and the __main__
+    guard body).
+    """
     calls = []
 
     def walk(stmt):
@@ -252,6 +289,7 @@ def _module_level_calls(tree):
             return
         if _is_main_guard(stmt):
             # `if __name__ == "__main__":` 导入时不执行其 body，但仍会执行 else。
+            # `if __name__ == "__main__":` body does not run on import, but its else does.
             for sub in stmt.orelse:
                 walk(sub)
             return
@@ -265,7 +303,9 @@ def _module_level_calls(tree):
 
 
 def inspect_source(src, path="<v1>"):
-    """对 v1 源码做不做导入的静态检查，返回 dict。"""
+    """对 v1 源码做不做导入的静态检查，返回 dict。
+    Static check of v1 source without importing; return a dict.
+    """
     tree = ast.parse(src, filename=str(path))
     defs = set()
     for node in tree.body:
@@ -290,7 +330,9 @@ def inspect_source(src, path="<v1>"):
 
 
 def load_v1():
-    """导入 v1 模块；仍是 v0 → V1NotReady；损坏/违约 → V1ContractViolation。"""
+    """导入 v1 模块；仍是 v0 → V1NotReady；损坏/违约 → V1ContractViolation。
+    Import the v1 module; still v0 -> V1NotReady; broken/breaching -> V1ContractViolation.
+    """
     if "module" in _V1_CACHE:
         return _V1_CACHE["module"]
     if "error" in _V1_CACHE:
@@ -340,7 +382,7 @@ def load_v1():
     sys.modules[spec.name] = module
     try:
         spec.loader.exec_module(module)
-    except Exception as exc:  # noqa: BLE001 - 导入期任何异常都属于契约违约
+    except Exception as exc:  # noqa: BLE001 - 导入期任何异常都属于契约违约 / noqa: BLE001 - any import-time exception is a contract breach
         sys.modules.pop(spec.name, None)
         err = V1ContractViolation(f"导入 {V1_PATH.name} 失败：{type(exc).__name__}: {exc}")
         _V1_CACHE["error"] = err
@@ -355,14 +397,15 @@ def load_v1():
         raise err
 
     # 静态检查已确认顶层没有 Tk()/mainloop()，这里再兜底验证一次。
+    # Static check already confirmed no top-level Tk()/mainloop(); verify once more as a backstop.
     try:
         import tkinter as tk
 
-        if tk._default_root is not None:  # noqa: SLF001 - 测试用
+        if tk._default_root is not None:  # noqa: SLF001 - 测试用 / noqa: SLF001 - test use
             err = V1ContractViolation("导入 v1 时意外创建了 tkinter 根窗口")
             _V1_CACHE["error"] = err
             raise err
-    except ImportError:  # pragma: no cover - tkinter 必然存在
+    except ImportError:  # pragma: no cover - tkinter 必然存在 / pragma: no cover - tkinter necessarily exists
         pass
 
     _V1_CACHE["module"] = module
@@ -371,9 +414,12 @@ def load_v1():
 
 # ---------------------------------------------------------------------------
 # 环境探测
+# Environment probing
 # ---------------------------------------------------------------------------
 def volume_is_case_insensitive(directory):
-    """探测目录所在卷是否大小写不敏感（macOS 默认 APFS 是）。"""
+    """探测目录所在卷是否大小写不敏感（macOS 默认 APFS 是）。
+    Probe whether the directory's volume is case-insensitive (macOS default APFS is).
+    """
     probe = Path(directory) / "case_probe_tmp_file"
     probe.write_text("x", encoding="utf-8")
     try:
@@ -383,7 +429,9 @@ def volume_is_case_insensitive(directory):
 
 
 def v1_available_or_skip(testcase):
-    """在 setUpClass 里调用：v0 未落地 → 整类 skip；违约 → 让用例失败。"""
+    """在 setUpClass 里调用：v0 未落地 → 整类 skip；违约 → 让用例失败。
+    Call from setUpClass: v0 not landed -> skip whole class; breach -> fail the cases.
+    """
     try:
         return load_v1()
     except V1NotReady as exc:

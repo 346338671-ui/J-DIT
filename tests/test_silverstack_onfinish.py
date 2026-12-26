@@ -3,6 +3,10 @@
 
 Lua 本体在 Silverstack 9.2+ 里跑，这里测它调用的 lua/jdit_onfinish.py，
 并静态核对 Lua 的 post-step 标记与 onFinish 签名。
+Silverstack onFinish helper tests: simulated onFinish input (synthetic samples) runs archive +
+merge + index end to end. The Lua itself runs inside Silverstack 9.2+; here we test
+lua/jdit_onfinish.py it calls, plus static checks of the Lua post-step marker and onFinish
+signature.
 """
 import json
 import os
@@ -60,6 +64,8 @@ class OnFinishTest(unittest.TestCase):
     def test_archive_merge_material(self):
         proc = self.run_helper()
         # 合成样本合并有未匹配（C003 仅场记、C004 仅摄影）→ 退出码 1 需人工确认，不静默
+        # Synthetic merge has unmatched (C003 script-only, C004 camera-only) -> exit 1, needs
+        # human confirmation, never silent.
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         day = os.path.join(self.project, "days", "2026-12-18")
         self.assertTrue(os.path.isfile(os.path.join(day, "material", "Silverstack导出.csv")),
@@ -75,6 +81,7 @@ class OnFinishTest(unittest.TestCase):
         self.assertTrue(any("未匹配" in w for w in report["warnings"]))
 
         # 重跑：同名同内容不重复归档、素材不重复累积
+        # Rerun: same name + same content not re-archived; material not re-accumulated.
         proc2 = self.run_helper()
         self.assertEqual(proc2.returncode, 1, proc2.stdout + proc2.stderr)
         report2 = self.latest_report()

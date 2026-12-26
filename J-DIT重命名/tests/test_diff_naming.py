@@ -4,6 +4,10 @@ reference 来自 original/批量重命名.v0.py 的 AST 单函数提取（见 _s
 不 import v0 模块，因此不会建 Tk 窗口。
 
 失败信息包含完整 rule + filename + counter + 双方结果，可直接作为最小复现。
+Differential tests: v1 generate_new_name must match v0 _generate_new_name character for
+character. The reference comes from AST single-function extraction of the v0 snapshot (see
+_support.py); v0 is never imported, so no Tk window. Failure messages carry full rule + filename
++ counter + both results as a minimal repro.
 """
 
 import random
@@ -14,6 +18,7 @@ import _support as S
 
 # ---------------------------------------------------------------------------
 # 语料
+# Corpus
 # ---------------------------------------------------------------------------
 FILENAMES = [
     "a.txt",
@@ -41,10 +46,12 @@ FILENAMES = [
 
 
 def _curated_cases():
-    """人工覆盖所有规则维度与边界组合（含 v0 怪癖）。"""
+    """人工覆盖所有规则维度与边界组合（含 v0 怪癖）。
+    Hand-cover every rule dimension and boundary combination (v0 quirks included).
+    """
     C = S.make_case
     return [
-        C(),  # 全空
+        C(),  # 全空 / all empty
         C(prefix="P_"),
         C(suffix="_S"),
         C(prefix="  P_  ", suffix="  _S  "),
@@ -124,6 +131,7 @@ def _random_filename(rng):
 
 def _random_case(rng):
     # 30% 概率把各文本置空，制造「部分规则启用 / 全空」两种分布。
+    # 30% chance to blank each text field, making partial-rules and all-empty distributions.
     def pick(pool, active_p=0.8):
         if rng.random() > active_p:
             return ""
@@ -151,6 +159,7 @@ def _random_case(rng):
 
 # ---------------------------------------------------------------------------
 # 差分基类
+# Differential base class
 # ---------------------------------------------------------------------------
 class _DifferentialBase(unittest.TestCase):
     @classmethod
@@ -161,13 +170,16 @@ class _DifferentialBase(unittest.TestCase):
             raise unittest.SkipTest(str(exc))
 
     def compare_many(self, items, limit_report=20):
-        """items: [(case, filename, counter)]；逐字符比对，汇总失败的最小复现。"""
+        """items: [(case, filename, counter)]；逐字符比对，汇总失败的最小复现。
+        items: [(case, filename, counter)]; compare character for character, summarize minimal
+        repros of failures.
+        """
         mismatches = []
         for case, filename, counter in items:
             expected = S.v0_generate(case, filename, counter)
             try:
                 actual = S.v1_generate(case, filename, counter, self.v1)
-            except Exception as exc:  # noqa: BLE001 - v1 抛异常同样是不一致
+            except Exception as exc:  # noqa: BLE001 - v1 抛异常同样是不一致 / noqa: BLE001 - v1 raising is also a mismatch
                 mismatches.append(
                     f"v1 抛异常 {type(exc).__name__}: {exc}\n"
                     f"  {S.describe_case(case, filename, counter)}"
@@ -191,7 +203,10 @@ class _DifferentialBase(unittest.TestCase):
 
 class DifferentialNamingTest(_DifferentialBase):
     def test_harness_detects_deliberate_mutation(self):
-        """自检：故意改坏 v1 输出时，差分比对必须能发现（防止测试假绿）。"""
+        """自检：故意改坏 v1 输出时，差分比对必须能发现（防止测试假绿）。
+        Self-check: deliberately corrupting v1 output must be caught by the differential
+        comparison (no fake green).
+        """
         real = self.v1
 
         class _MutantModule:
@@ -213,7 +228,9 @@ class DifferentialNamingTest(_DifferentialBase):
         self.assertIn("P_a.txt_MUT", message)
 
     def test_curated_rule_matrix(self):
-        """人工规则 × 语料文件名 × 计数器 全组合差分。"""
+        """人工规则 × 语料文件名 × 计数器 全组合差分。
+        Hand-written rules x corpus filenames x counters, full-combination differential.
+        """
         items = [
             (case, filename, counter)
             for case in _curated_cases()
@@ -234,7 +251,9 @@ class DifferentialNamingTest(_DifferentialBase):
         self.compare_many(items)
 
     def test_enable_count_does_not_gate_placeholder(self):
-        """{n} 只看「应用计数」；「启用计数」勾选与否对结果必须无影响。"""
+        """{n} 只看「应用计数」；「启用计数」勾选与否对结果必须无影响。
+        {n} looks only at apply-count; the enable-count checkbox must not affect results.
+        """
         items = []
         for enable in (False, True):
             for flag_field in (
@@ -263,13 +282,16 @@ class DifferentialNamingTest(_DifferentialBase):
         self.compare_many(items)
 
         # 显式期望：enable_count=True + 行内未勾选 → {n} 原样保留。
+        # Explicit expectation: enable_count=True + row unchecked -> {n} kept verbatim.
         case = S.make_case(prefix="{n}_", count_prefix=False, enable_count=True)
         self.assertEqual("{n}_a.txt", S.v1_generate(case, "a.txt", 7, self.v1))
         case = S.make_case(prefix="{n}_", count_prefix=True, enable_count=False)
         self.assertEqual("7_a.txt", S.v1_generate(case, "a.txt", 7, self.v1))
 
     def test_position_quirks(self):
-        """位置替换的 int() 静默跳过 / 负索引 / 空字段等怪癖。"""
+        """位置替换的 int() 静默跳过 / 负索引 / 空字段等怪癖。
+        Position-replacement quirks: silent int() skip / negative index / empty fields.
+        """
         items = []
         for start in ("1", "2", "0", "-1", "-2", "5", "99", "abc", "1.5", "", " "):
             for end in ("1", "2", "0", "-1", "5", "99", "abc", "", " 3 "):
@@ -285,7 +307,9 @@ class DifferentialNamingTest(_DifferentialBase):
         self.compare_many(items)
 
     def test_extension_quirks(self):
-        """.tar.gz / .bashrc / 无扩展名 / 尾部点号 / 多点文件名。"""
+        """.tar.gz / .bashrc / 无扩展名 / 尾部点号 / 多点文件名。
+        .tar.gz / .bashrc / no extension / trailing dot / multi-dot filenames.
+        """
         names = [
             "a.tar.gz",
             ".bashrc",
@@ -311,7 +335,9 @@ class DifferentialNamingTest(_DifferentialBase):
         self.compare_many(items)
 
     def test_counting_sequence(self):
-        """多文件序列：计数器跨文件递增，未变化的文件也 +1。"""
+        """多文件序列：计数器跨文件递增，未变化的文件也 +1。
+        Multi-file sequence: counter increments across files; unchanged files also +1.
+        """
         scenarios = [
             (
                 S.make_case(prefix="{n}_", count_prefix=True),
@@ -320,6 +346,7 @@ class DifferentialNamingTest(_DifferentialBase):
             ),
             (
                 # 只有 b.txt 命中插入目标；a/c 不变但仍消耗计数器。
+                # Only b.txt hits the insert target; a/c unchanged but still consume the counter.
                 S.make_case(insert_text="X", insert_target="b"),
                 10,
                 ["a.txt", "b.txt", "c.txt"],

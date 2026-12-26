@@ -48,6 +48,15 @@ v4.6 更新：
   - 肤色/高光/暗部目标范围：行业惯例（非官方强制标准，界面注明）
 
 依赖：Python 3.10+ / numpy / Pillow / tkinter
+
+English summary: J-DIT Analyzer v4.9 — standalone real-time zone-analysis
+window for DaVinci Resolve (author: Jamie). Four views share one frame
+region; the display domain auto-matches the project colour science;
+exposure/shadow verdicts decode through each maker's official Log curve.
+UI language (Chinese/English/bilingual) and appearance
+(auto/light/dark) live in System Settings, persisted to the user config
+directory and applied on restart. Requires Python 3.10+ / numpy /
+Pillow / tkinter.
 """
 import os
 import sys
@@ -66,6 +75,576 @@ import subprocess
 
 VERSION = "4.9"
 
+# ============================================================
+# 双语（i18n）与系统设置：界面语言 + 界面颜色
+# Bilingual UI (i18n) and system settings: UI language + appearance
+# ------------------------------------------------------------
+# 文案字典以中文模板为 key（gettext msgid 式），t() 按当前语言取文案；
+# 新增界面字符串必须同时进 I18N_ZH / I18N_EN（tests/test_bilingual.py 校验
+# key 一致、t() 引用存在、无字典外中文字符串）。
+# 选择保存在用户配置目录 gui-settings.json，重启应用后生效。
+# 只改界面文案：数据值、文件名生成、导出/导入格式不随语言变。
+# UI text is keyed by its Chinese template (gettext-msgid style); t()
+# renders by current language. New UI strings must land in both dicts
+# (tests/test_bilingual.py audits key parity and stray literals).
+# Choices persist in gui-settings.json under the user config directory
+# and take effect on restart. Data values, generated file names and
+# export/import formats never change with language.
+# ============================================================
+I18N_ZH = {
+    '[{0}] [诊断] {1}\n': '[{0}] [诊断] {1}\n',
+    'J-DIT Analyzer v{0} — DIT 分区分析': 'J-DIT Analyzer v{0} — DIT 分区分析',
+    'ARRI Rec.709-A（γ1.95 幂函数，官方定义）': 'ARRI Rec.709-A（γ1.95 幂函数，官方定义）',
+    'ITU-R BT.1886 官方换算': 'ITU-R BT.1886 官方换算',
+    '幂函数 γ2.2': '幂函数 γ2.2',
+    'IEC 61966-2-1（sRGB）官方分段函数': 'IEC 61966-2-1（sRGB）官方分段函数',
+    'ITU-R BT.709 摄影机 OETF（官方公式）': 'ITU-R BT.709 摄影机 OETF（官方公式）',
+    '项目输出为 HDR（{0}）：SDR 显示域参考不适用，数值仅供参考': '项目输出为 HDR（{0}）：SDR 显示域参考不适用，数值仅供参考',
+    '项目输出为 Log/宽色域（{0}）：显示域参考不适用，建议按对应 Log 曲线评价': '项目输出为 Log/宽色域（{0}）：显示域参考不适用，建议按对应 Log 曲线评价',
+    '未检测到': '未检测到',
+    '未识别项目输出，按 BT.1886 γ2.4 假定': '未识别项目输出，按 BT.1886 γ2.4 假定',
+    '显示域 (BT.1886 Gamma 2.4)': '显示域 (BT.1886 Gamma 2.4)',
+    '官方': '官方',
+    '18% 灰 = 48.9 IRE（0.18^(1/2.4)）；分区 25/75 IRE = 达芬奇 Lift/Gamma/Gain 官方作用区': '18% 灰 = 48.9 IRE（0.18^(1/2.4)）；分区 25/75 IRE = 达芬奇 Lift/Gamma/Gain 官方作用区',
+    '18% 灰 0.2784（285/1023）；黑位 0.0929（95/1023）；1.0 = 灰上 +11.4EV——ARRI LogC4 白皮书（2022）': '18% 灰 0.2784（285/1023）；黑位 0.0929（95/1023）；1.0 = 灰上 +11.4EV——ARRI LogC4 白皮书（2022）',
+    '18% 灰 0.3910（400/1023）；黑位 0.0928——ARRI LogC3 白皮书（SUP 3.x）': '18% 灰 0.3910（400/1023）；黑位 0.0928——ARRI LogC3 白皮书（SUP 3.x）',
+    '18% 灰 0.4106（420/1023）；90% 白 0.5846（598/1023）；黑位 0.0929——Sony S-Log3 技术概要': '18% 灰 0.4106（420/1023）；90% 白 0.5846（598/1023）；黑位 0.0929——Sony S-Log3 技术概要',
+    '18% 灰 1/3（341/1023）；黑位 0.0916；1.0 = 灰上恰好 +10EV——RED Log3G10 白皮书（2017）': '18% 灰 1/3（341/1023）；黑位 0.0916；1.0 = 灰上恰好 +10EV——RED Log3G10 白皮书（2017）',
+    '18% 灰 0.3988（408/1023）；黑位 0.0929——DJI D-Log 白皮书（2017）': '18% 灰 0.3988（408/1023）；黑位 0.0929——DJI D-Log 白皮书（2017）',
+    '高光': '高光',
+    '中间调（含肤色）': '中间调（含肤色）',
+    '暗部': '暗部',
+    '中间调': '中间调',
+    'ref_info': '【参考标准与数据来源】（v4.6：全表经官方曲线公式逐一验证）\n\n▎曝光 / 暗部评价方法\n• 中灰实测 = 画面亮度中位值（P50）\n  黑位实测 = 最暗 1% 像素基准（P1）\n  —— 全画面统计：画面中没有灰卡时，它代表整体曝光水平而非精确曝光点；\n     精确校准请在画面内放置 18% 灰卡\n• EV 偏差 = 按各厂 Log 曲线官方公式解码为场景线性后计算\n  log2(实测场景线性 / 0.18) —— 精确换算；\n  各 Log 曲线"每档增量"并非常数（如 LogC4 灰处约 0.056、趋上限约 0.065），\n  故不用"每档≈常数"近似\n• 判定阈值（工程惯例，非官方标准）：\n  —— 中灰 ±1/3EV 内正常；超 ±2/3EV 判偏亮/偏暗（配合截断→过曝/欠曝倾向）\n  —— 黑位 ±15 步（10bit 码值）内正常（含噪点底）；\n     超过 ±40 步为明显异常——偏低=压黑、偏高=抬黑（雾感）\n  —— 高光/暗部截断 ≥1% 提示溢出（0.2–1% 为轻微）；\n     截断 = 渲染图在 1.0/0.0 极值的像素占比（8bit 渲染估计值）\n\n▎各域官方参考锚点（18% 中灰 / 黑位 / 分区界）\n• ARRI LogC4（ALEXA 35）：中灰 0.2784（285/1023）· 黑位 0.0929（95/1023）\n  分区 [0.163, 0.429] · 编码 1.0 = 中灰上 +11.4EV\n  —— ARRI LogC4 白皮书（2022）公式精确计算\n  ⚠ v4.5 及以前曾误用 0.391 作 LogC4 中灰（0.391 实为 LogC3 的中灰），\n    v4.6 已修正；黑位也按官方曲线重定\n• ARRI LogC3（ALEXA Classic / Mini / Amira，EI800）：\n  中灰 0.3910（400/1023）· 黑位 0.0928 · 分区 [0.227, 0.573]\n  —— ARRI LogC3 白皮书（SUP 3.x）\n• Sony S-Log3：中灰 0.4106（420/1023）· 90% 白 0.5846（598/1023）\n  黑位 0.0929 · 分区 [0.243, 0.598]\n  —— Sony S-Log3 技术概要官方码值表（95/420/598）\n• RED Log3G10：中灰 0.3333（1/3，341/1023）· 黑位 0.0916（94/1023）\n  分区 [0.197, 0.495] · 编码 1.0 = 中灰上恰好 +10EV\n  —— RED Log3G10 白皮书（2017）\n• DJI D-Log：中灰 0.3988（408/1023）· 黑位 0.0929 · 分区 [0.232, 0.587]\n  —— DJI D-Log 白皮书（2017）曲线公式\n• 显示域（随项目输出自动匹配）：18% 灰随输出曲线变化——\n  Rec.709 (Scene) 40.9 IRE / Rec.709-A 41.5 / γ2.2 45.9 /\n  sRGB 46.1 / BT.1886 γ2.4 48.9；分区 25/75 IRE 恒定\n  （对应达芬奇 Lift/Gamma/Gain 官方作用区）\n  —— 项目设置 colorSpaceOutput 自动检测；\n     HDR（PQ/HLG）与 Log/宽色域输出不适用，界面会给出警告\n• 行业共识：四家厂商的 Log 黑位全部锚定在 94–95/1023（约 9.2%）\n\n▎分区边界\n• 各 Log 域 = 中灰 ±2.5EV（Zone System 区域曝光法），按官方曲线精确编码计算\n• 显示域 = 25/75 IRE（达芬奇 Lift/Gamma/Gain 作用区）\n\n▎亮度目标范围（行业惯例，非官方强制标准）\n• 高光 70-90 IRE / 中间调·肤色 40-65 IRE / 暗部 2-10 IRE\n  —— 调色行业惯例（参考：Alexis Van Hurkman《Color Correction\n     Handbook》、Netflix 制作实践）；肤色实际范围因人种、\n     光线、LUT 而异，此处给出通用区间\n• RGB 通道偏差阈值（高5% / 中3% / 暗12%）—— 工程经验值\n• 分区亮暗判定：各分区 IRE 超出目标区间时按超出距离标注\n  偏亮 +N / 偏暗 −N（±5 IRE 内橙色提示，超过红色警示）\n\n▎图源说明（v4.7 双图架构）\n• 画面显示：优先源文件原图（原始分辨率，画质优先）；\n  视频素材显示达芬奇渲染图\n• 数值分析（默认"分析跟随调色"开）：取达芬奇渲染图（含调色与\n  输出变换），调色、播放头、切片段均实时刷新（约 0.3 秒检测间隔）；\n  渲染图自动裁掉时间线黑边（letterbox），分区/曝光统计不含黑边\n  ⚠ Log 域参考此时仅适用于 Log 直通时间线；\n    常规 Rec.709 输出的时间线请按显示域评价\n• 关闭"分析跟随调色"：数值分析改用源文件原图（不跟随调色，\n  适合 Log 原始素材 QC）\n• 素材已含显示 LUT（如现场调色导出的 TIFF/QuickTime）→ 选"显示域"\n• 界面按素材文件名自动识别拍摄机型并给出建议，但不会自动切换分析域\n• 镜头数据（焦段/光圈等）仅作元数据展示，不参与曝光参考判断\n',
+    '正常': '正常',
+    '偏品(紫)': '偏品(紫)',
+    '偏红': '偏红',
+    '偏蓝': '偏蓝',
+    '偏绿': '偏绿',
+    '偏品红': '偏品红',
+    '偏绿黄': '偏绿黄',
+    '偏蓝紫': '偏蓝紫',
+    '偏黄': '偏黄',
+    '低于黑位': '低于黑位',
+    '严重偏暗（低于黑位）': '严重偏暗（低于黑位）',
+    '曝光正常': '曝光正常',
+    '亮': '亮',
+    '暗': '暗',
+    '轻微偏{0}': '轻微偏{0}',
+    '偏亮': '偏亮',
+    '偏暗': '偏暗',
+    '过曝': '过曝',
+    '欠曝': '欠曝',
+    '（{0}倾向）': '（{0}倾向）',
+    '画面无暗部（最暗像素已达中间调）': '画面无暗部（最暗像素已达中间调）',
+    '黑位贴零（{0:.0f}% 压在黑位）': '黑位贴零（{0:.0f}% 压在黑位）',
+    '黑位正常': '黑位正常',
+    '黑位偏高（抬黑明显）+{0:.0f} 步': '黑位偏高（抬黑明显）+{0:.0f} 步',
+    '黑位偏高（抬黑）+{0:.0f} 步': '黑位偏高（抬黑）+{0:.0f} 步',
+    '黑位偏低（压黑明显）{0:.0f} 步': '黑位偏低（压黑明显）{0:.0f} 步',
+    '黑位偏低（压黑）{0:.0f} 步': '黑位偏低（压黑）{0:.0f} 步',
+    '高光溢出 {0:.1f}%': '高光溢出 {0:.1f}%',
+    '高光截断轻微 {0:.2f}%': '高光截断轻微 {0:.2f}%',
+    '暗部压黑 {0:.1f}%': '暗部压黑 {0:.1f}%',
+    '暗部截断轻微 {0:.2f}%': '暗部截断轻微 {0:.2f}%',
+    '无截断': '无截断',
+    '曝光：{0} ｜ 黑位：{1} ｜ {2}': '曝光：{0} ｜ 黑位：{1} ｜ {2}',
+    '偏暗 −{0:.1f}': '偏暗 −{0:.1f}',
+    '偏亮 +{0:.1f}': '偏亮 +{0:.1f}',
+    '场': '场',
+    '镜': '镜',
+    '条': '条',
+    '白平衡': '白平衡',
+    '镜头': '镜头',
+    '焦段': '焦段',
+    '光圈': '光圈',
+    '快门': '快门',
+    '滤镜': '滤镜',
+    '无法连接达芬奇': '无法连接达芬奇',
+    '达芬奇没有打开的项目': '达芬奇没有打开的项目',
+    '项目没有时间线': '项目没有时间线',
+    'refresh 异常: {0}: {1}': 'refresh 异常: {0}: {1}',
+    '缩略图异常: {0}: {1}': '缩略图异常: {0}: {1}',
+    '缩略图为空: {0!r}': '缩略图为空: {0!r}',
+    '缩略图 keys={0} w={1} h={2} data_len={3}': '缩略图 keys={0} w={1} h={2} data_len={3}',
+    '缩略图类型异常: {0}': '缩略图类型异常: {0}',
+    'ExportFrame 空结果 offset={0}': 'ExportFrame 空结果 offset={0}',
+    'ExportFrame 结果无 data: {0} keys={1}': 'ExportFrame 结果无 data: {0} keys={1}',
+    'ExportFrame 成功 offset={0} size={1}': 'ExportFrame 成功 offset={0} size={1}',
+    'ExportFrame 异常: {0}: {1}': 'ExportFrame 异常: {0}: {1}',
+    '2×2 等大': '2×2 等大',
+    '源图左大 · 右列三小': '源图左大 · 右列三小',
+    '源图右大 · 左列三小': '源图右大 · 左列三小',
+    '源图上大 · 下排三小': '源图上大 · 下排三小',
+    '源图下大 · 上排三小': '源图下大 · 上排三小',
+    '已连接达芬奇': '已连接达芬奇',
+    '连接失败': '连接失败',
+    '无法连接达芬奇：{0}\n\n请确认达芬奇已打开且有项目。': '无法连接达芬奇：{0}\n\n请确认达芬奇已打开且有项目。',
+    '当前片段：—': '当前片段：—',
+    '元数据：等待播放头…': '元数据：等待播放头…',
+    ' 曝光 / 暗部评价 ': ' 曝光 / 暗部评价 ',
+    '综合判定：等待画面…': '综合判定：等待画面…',
+    '指标': '指标',
+    '官方参考': '官方参考',
+    '画面实测': '画面实测',
+    '偏差': '偏差',
+    '判定': '判定',
+    '18% 中灰（曝光）': '18% 中灰（曝光）',
+    '黑位（暗部基准）': '黑位（暗部基准）',
+    '高光 / 暗部截断': '高光 / 暗部截断',
+    '实测：中灰 = 亮度中位值 P50 · 黑位 = 最暗 1% 基准 P1；EV 按官方曲线精确解码换算；阈值为工程惯例': '实测：中灰 = 亮度中位值 P50 · 黑位 = 最暗 1% 基准 P1；EV 按官方曲线精确解码换算；阈值为工程惯例',
+    '跟随播放头': '跟随播放头',
+    '分析跟随调色': '分析跟随调色',
+    '新帧自动适应': '新帧自动适应',
+    '分析域：': '分析域：',
+    '布局：': '布局：',
+    '缩放：': '缩放：',
+    '适应': '适应',
+    '参考标准': '参考标准',
+    '就绪': '就绪',
+    ' 主视图 ': ' 主视图 ',
+    ' {0}区域 ': ' {0}区域 ',
+    '布局：{0}': '布局：{0}',
+    '参考标准与数据来源': '参考标准与数据来源',
+    '未知': '未知',
+    '【当前项目色彩科学（实时检测）】\n• 色彩科学模式：{0}\n• 输出色彩空间：{1}\n• 显示域参考：{2}，18% 灰 = {3:.1f} IRE（{4}）\n': '【当前项目色彩科学（实时检测）】\n• 色彩科学模式：{0}\n• 输出色彩空间：{1}\n• 显示域参考：{2}，18% 灰 = {3:.1f} IRE（{4}）\n',
+    '关闭': '关闭',
+    '轮询线程启动': '轮询线程启动',
+    '轮询 tc={0!r} clip={1!r} follow_grade={2}': '轮询 tc={0!r} clip={1!r} follow_grade={2}',
+    '轮询异常: {0}: {1}': '轮询异常: {0}: {1}',
+    '无法获取画面（播放头可能不在片段上）': '无法获取画面（播放头可能不在片段上）',
+    '画面：源文件原图 · 分析：达芬奇渲染（跟随调色）': '画面：源文件原图 · 分析：达芬奇渲染（跟随调色）',
+    '画面与分析：源文件原图（不跟随调色）': '画面与分析：源文件原图（不跟随调色）',
+    '达芬奇渲染图（源文件不可读）': '达芬奇渲染图（源文件不可读）',
+    '源文件原图': '源文件原图',
+    '分析出错: {0}': '分析出错: {0}',
+    'Log 原始素材选 {0}': 'Log 原始素材选 {0}',
+    '机型：{0}（{1} ✓）': '机型：{0}（{1} ✓）',
+    '机型：{0}（建议：{1}；当前 {2}）': '机型：{0}（建议：{1}；当前 {2}）',
+    '机型：未识别（显示域适用于已 bake LUT 的素材）': '机型：未识别（显示域适用于已 bake LUT 的素材）',
+    '当前片段：{0}   |   播放头 {1}   |   {2}   |   图源：{3}': '当前片段：{0}   |   播放头 {1}   |   {2}   |   图源：{3}',
+    '片场元数据（CSV）：': '片场元数据（CSV）：',
+    '片场元数据：CSV 中未找到此素材': '片场元数据：CSV 中未找到此素材',
+    '图源：{0} · {1}×{2} · 域：{3}': '图源：{0} · {1}×{2} · 域：{3}',
+    '{0}：画面中无此区域': '{0}：画面中无此区域',
+    '{0}  IRE {1:.1f}%{2}  偏差 {3:.1f}%{4} {5}  占比 {6:.0f}%  亮暗：{7}': '{0}  IRE {1:.1f}%{2}  偏差 {3:.1f}%{4} {5}  占比 {6:.0f}%  亮暗：{7}',
+    '已分析 {0}（{1}）': '已分析 {0}（{1}）',
+    ' 曝光 / 暗部评价 · 域：{0}（参考：{1}） ': ' 曝光 / 暗部评价 · 域：{0}（参考：{1}） ',
+    '贴黑': '贴黑',
+    '{0:.4f}（{1}/1023 · 灰下{2}）': '{0:.4f}（{1}/1023 · 灰下{2}）',
+    '{0:+.0f} 步（10bit）': '{0:+.0f} 步（10bit）',
+    '高 {0:.2f}% · 暗 {1:.2f}%': '高 {0:.2f}% · 暗 {1:.2f}%',
+    '综合判定：{0}': '综合判定：{0}',
+    '实测：中灰 = 亮度中位值 P50 · 黑位 = 最暗 1% 基准 P1；EV 按官方曲线精确解码；统计已剔除时间线黑边；阈值为工程惯例': '实测：中灰 = 亮度中位值 P50 · 黑位 = 最暗 1% 基准 P1；EV 按官方曲线精确解码；统计已剔除时间线黑边；阈值为工程惯例',
+    ' ｜ 显示域随项目输出：{0}': ' ｜ 显示域随项目输出：{0}',
+    ' ｜ 分析图含调色：Log 域仅适用于 Log 直通时间线': ' ｜ 分析图含调色：Log 域仅适用于 Log 直通时间线',
+    '绿▏参考灰·黑   橙▏实测P50·P1': '绿▏参考灰·黑   橙▏实测P50·P1',
+    '正在重算 {0}…': '正在重算 {0}…',
+    '显示域（{0} · 随项目输出）': '显示域（{0} · 随项目输出）',
+    '项目输出：{0}；18% 灰 = {1:.1f} IRE（{2}）': '项目输出：{0}；18% 灰 = {1:.1f} IRE（{2}）',
+    '项目输出检测：{0} → 显示域 = {1}，18% 灰 {2:.1f} IRE{3}': '项目输出检测：{0} → 显示域 = {1}，18% 灰 {2:.1f} IRE{3}',
+    'J-DIT Analyzer v{0} 子进程启动 (PID {1})': 'J-DIT Analyzer v{0} 子进程启动 (PID {1})',
+    'Tk 主窗口创建成功': 'Tk 主窗口创建成功',
+    '恢复窗口: {0}x{1}+{2}+{3}（记录 {4}x{5}+{6}+{7}，已按屏幕校验）': '恢复窗口: {0}x{1}+{2}+{3}（记录 {4}x{5}+{6}+{7}，已按屏幕校验）',
+    '界面构建完成，进入主循环': '界面构建完成，进入主循环',
+    '窗口已关闭': '窗口已关闭',
+    '[提示] J-DIT Analyzer v{0} 已在运行。': '[提示] J-DIT Analyzer v{0} 已在运行。',
+    '[启动] J-DIT Analyzer v{0} 窗口已拉起': '[启动] J-DIT Analyzer v{0} 窗口已拉起',
+    '系统设置': '系统设置',
+    '界面语言': '界面语言',
+    '中文': '中文',
+    '双语': '双语',
+    '界面颜色': '界面颜色',
+    '自动跟随系统': '自动跟随系统',
+    '明亮': '明亮',
+    '暗色': '暗色',
+    '保存': '保存',
+    '取消': '取消',
+    '设置已保存，重启应用后生效。': '设置已保存，重启应用后生效。',
+    '语言与颜色在重启应用后生效（当前窗口不重建，避免丢失正在进行的工作）。': '语言与颜色在重启应用后生效（当前窗口不重建，避免丢失正在进行的工作）。',
+    '当前系统外观：{0}': '当前系统外观：{0}',
+    '检测不到系统外观时，自动模式默认使用暗色。': '检测不到系统外观时，自动模式默认使用暗色。',
+    '保存设置失败：{0}': '保存设置失败：{0}',
+}
+
+I18N_EN = {
+    '[{0}] [诊断] {1}\n': '[{0}] [diag] {1}\n',
+    'J-DIT Analyzer v{0} — DIT 分区分析': 'J-DIT Analyzer v{0} — DIT Zone Analysis',
+    'ARRI Rec.709-A（γ1.95 幂函数，官方定义）': 'ARRI Rec.709-A (γ1.95 power function, official definition)',
+    'ITU-R BT.1886 官方换算': 'ITU-R BT.1886 official conversion',
+    '幂函数 γ2.2': 'Power function γ2.2',
+    'IEC 61966-2-1（sRGB）官方分段函数': 'IEC 61966-2-1 (sRGB) official piecewise function',
+    'ITU-R BT.709 摄影机 OETF（官方公式）': 'ITU-R BT.709 camera OETF (official formula)',
+    '项目输出为 HDR（{0}）：SDR 显示域参考不适用，数值仅供参考': 'Project output is HDR ({0}): SDR display-domain references do not apply; values are indicative only',
+    '项目输出为 Log/宽色域（{0}）：显示域参考不适用，建议按对应 Log 曲线评价': 'Project output is Log/wide gamut ({0}): display-domain references do not apply; evaluate with the matching Log curve',
+    '未检测到': 'not detected',
+    '未识别项目输出，按 BT.1886 γ2.4 假定': 'Project output not recognised; assuming BT.1886 γ2.4',
+    '显示域 (BT.1886 Gamma 2.4)': 'Display domain (BT.1886 Gamma 2.4)',
+    '官方': 'Official',
+    '18% 灰 = 48.9 IRE（0.18^(1/2.4)）；分区 25/75 IRE = 达芬奇 Lift/Gamma/Gain 官方作用区': '18% gray = 48.9 IRE (0.18^(1/2.4)); zone split 25/75 IRE = DaVinci Lift/Gamma/Gain official working ranges',
+    '18% 灰 0.2784（285/1023）；黑位 0.0929（95/1023）；1.0 = 灰上 +11.4EV——ARRI LogC4 白皮书（2022）': '18% gray 0.2784 (285/1023); black 0.0929 (95/1023); 1.0 = +11.4 EV above gray — ARRI LogC4 white paper (2022)',
+    '18% 灰 0.3910（400/1023）；黑位 0.0928——ARRI LogC3 白皮书（SUP 3.x）': '18% gray 0.3910 (400/1023); black 0.0928 — ARRI LogC3 white paper (SUP 3.x)',
+    '18% 灰 0.4106（420/1023）；90% 白 0.5846（598/1023）；黑位 0.0929——Sony S-Log3 技术概要': '18% gray 0.4106 (420/1023); 90% white 0.5846 (598/1023); black 0.0929 — Sony S-Log3 technical summary',
+    '18% 灰 1/3（341/1023）；黑位 0.0916；1.0 = 灰上恰好 +10EV——RED Log3G10 白皮书（2017）': '18% gray 1/3 (341/1023); black 0.0916; 1.0 = exactly +10 EV above gray — RED Log3G10 white paper (2017)',
+    '18% 灰 0.3988（408/1023）；黑位 0.0929——DJI D-Log 白皮书（2017）': '18% gray 0.3988 (408/1023); black 0.0929 — DJI D-Log white paper (2017)',
+    '高光': 'Highlights',
+    '中间调（含肤色）': 'Midtones (incl. skin)',
+    '暗部': 'Shadows',
+    '中间调': 'Midtones',
+    'ref_info': '[Reference standards and sources] (v4.6: every entry verified against the official curve formulas)\n\n▎Exposure / shadow evaluation method\n• Measured mid gray = frame luma median (P50)\n  Measured black = darkest-1% pixel reference (P1)\n  —— Whole-frame statistics: with no gray card in frame this represents\n     overall exposure level, not an exact exposure point;\n     for precise calibration place an 18% gray card in frame\n• EV deviation = decode to scene-linear with each maker\'s official Log\n  curve formula, then log2(measured scene-linear / 0.18) —— exact\n  conversion; "increment per stop" is not constant on Log curves\n  (e.g. LogC4 ≈0.056 at gray, ≈0.065 near the top), so no\n  "per-stop ≈ constant" approximation is used\n• Verdict thresholds (engineering convention, not an official standard):\n  —— Mid gray within ±1/3 EV is normal; beyond ±2/3 EV is bright/dark\n     (with clipping → over/underexposure tendency)\n  —— Black within ±15 steps (10-bit code values) is normal (noise floor\n     included); beyond ±40 steps is clearly abnormal — low = crushed\n     blacks, high = lifted blacks (haze)\n  —— Highlight/shadow clipping ≥1% flags overflow (0.2–1% is slight);\n     clipping = share of render pixels at the 1.0/0.0 extremes\n     (8-bit render estimate)\n\n▎Official reference anchors per domain (18% mid gray / black / zone split)\n• ARRI LogC4 (ALEXA 35): mid gray 0.2784 (285/1023) · black 0.0929 (95/1023)\n  zone [0.163, 0.429] · encoding 1.0 = +11.4 EV above mid gray\n  —— ARRI LogC4 white paper (2022), exact formula calculation\n  ⚠ v4.5 and earlier mistakenly used 0.391 as LogC4 mid gray (0.391 is\n    LogC3 mid gray); fixed in v4.6, black re-derived from the official curve\n• ARRI LogC3 (ALEXA Classic / Mini / Amira, EI800):\n  mid gray 0.3910 (400/1023) · black 0.0928 · zone [0.227, 0.573]\n  —— ARRI LogC3 white paper (SUP 3.x)\n• Sony S-Log3: mid gray 0.4106 (420/1023) · 90% white 0.5846 (598/1023)\n  black 0.0929 · zone [0.243, 0.598]\n  —— Sony S-Log3 technical summary official code-value table (95/420/598)\n• RED Log3G10: mid gray 0.3333 (1/3, 341/1023) · black 0.0916 (94/1023)\n  zone [0.197, 0.495] · encoding 1.0 = exactly +10 EV above mid gray\n  —— RED Log3G10 white paper (2017)\n• DJI D-Log: mid gray 0.3988 (408/1023) · black 0.0929 · zone [0.232, 0.587]\n  —— DJI D-Log white paper (2017) curve formula\n• Display domain (auto-matched to project output): 18% gray follows the\n  output curve — Rec.709 (Scene) 40.9 IRE / Rec.709-A 41.5 / γ2.2 45.9 /\n  sRGB 46.1 / BT.1886 γ2.4 48.9; zone split stays 25/75 IRE\n  (DaVinci Lift/Gamma/Gain official working ranges)\n  —— Project setting colorSpaceOutput is auto-detected;\n     HDR (PQ/HLG) and Log/wide-gamut outputs do not apply and warn in the UI\n• Industry consensus: all four makers anchor Log black at 94–95/1023 (≈9.2%)\n\n▎Zone boundaries\n• Log domains = mid gray ±2.5 EV (Zone System), encoded exactly per curve\n• Display domain = 25/75 IRE (DaVinci Lift/Gamma/Gain working ranges)\n\n▎Luma target ranges (industry convention, not an official standard)\n• Highlights 70-90 IRE / midtones·skin 40-65 IRE / shadows 2-10 IRE\n  —— Colour-grading convention (refs: Alexis Van Hurkman, Color Correction\n     Handbook; Netflix production practice); actual skin range varies with\n     person, lighting and LUT — a generic interval is shown here\n• RGB channel deviation thresholds (high 5% / mid 3% / shadow 12%)\n  —— engineering experience values\n• Zone level verdict: when a zone\'s IRE leaves its target interval it is\n  marked Bright +N / Dark −N by distance outside (orange within ±5 IRE,\n  red beyond)\n\n▎Image sources (v4.7 dual-image architecture)\n• Display: source file original first (full resolution, quality first);\n  video material shows the DaVinci render\n• Numeric analysis (default "Analysis follows grade" on): DaVinci render\n  (grade + output transform included); grade, playhead and clip changes\n  refresh live (≈0.3 s detection interval); timeline letterbox is cropped\n  automatically so zone/exposure statistics exclude black bars\n  ⚠ Log-domain references then only suit Log pass-through timelines;\n    for regular Rec.709 output timelines evaluate in the display domain\n• "Analysis follows grade" off: analysis uses the source file original\n  (no grade following; suits Log original QC)\n• Material with a baked display LUT (e.g. on-set graded TIFF/QuickTime)\n  → choose "Display domain"\n• The UI recognises the camera from the clip file name and suggests a\n  domain, but never switches the analysis domain automatically\n• Lens data (focal length / T-stop etc.) is metadata display only and\n  does not take part in exposure reference verdicts\n',
+    '正常': 'Normal',
+    '偏品(紫)': 'Magenta (purple) cast',
+    '偏红': 'Red cast',
+    '偏蓝': 'Blue cast',
+    '偏绿': 'Green cast',
+    '偏品红': 'Magenta cast',
+    '偏绿黄': 'Green-yellow cast',
+    '偏蓝紫': 'Blue-purple cast',
+    '偏黄': 'Yellow cast',
+    '低于黑位': 'Below black',
+    '严重偏暗（低于黑位）': 'Severely dark (below black)',
+    '曝光正常': 'Exposure normal',
+    '亮': 'bright',
+    '暗': 'dark',
+    '轻微偏{0}': 'Slightly {0}',
+    '偏亮': 'Too bright',
+    '偏暗': 'Too dark',
+    '过曝': 'overexposure',
+    '欠曝': 'underexposure',
+    '（{0}倾向）': ' ({0} tendency)',
+    '画面无暗部（最暗像素已达中间调）': 'No shadows in frame (darkest pixel already midtone)',
+    '黑位贴零（{0:.0f}% 压在黑位）': 'Black pinned at zero ({0:.0f}% crushed to black)',
+    '黑位正常': 'Black level normal',
+    '黑位偏高（抬黑明显）+{0:.0f} 步': 'Black level high (lifted blacks, pronounced) +{0:.0f} steps',
+    '黑位偏高（抬黑）+{0:.0f} 步': 'Black level high (lifted blacks) +{0:.0f} steps',
+    '黑位偏低（压黑明显）{0:.0f} 步': 'Black level low (crushed blacks, pronounced) {0:.0f} steps',
+    '黑位偏低（压黑）{0:.0f} 步': 'Black level low (crushed blacks) {0:.0f} steps',
+    '高光溢出 {0:.1f}%': 'Highlight clipping {0:.1f}%',
+    '高光截断轻微 {0:.2f}%': 'Slight highlight clipping {0:.2f}%',
+    '暗部压黑 {0:.1f}%': 'Shadow crushing {0:.1f}%',
+    '暗部截断轻微 {0:.2f}%': 'Slight shadow clipping {0:.2f}%',
+    '无截断': 'No clipping',
+    '曝光：{0} ｜ 黑位：{1} ｜ {2}': 'Exposure: {0} | Black: {1} | {2}',
+    '偏暗 −{0:.1f}': 'Dark −{0:.1f}',
+    '偏亮 +{0:.1f}': 'Bright +{0:.1f}',
+    '场': 'Scene',
+    '镜': 'Shot',
+    '条': 'Take',
+    '白平衡': 'White balance',
+    '镜头': 'Lens',
+    '焦段': 'Focal length',
+    '光圈': 'T-stop',
+    '快门': 'Shutter',
+    '滤镜': 'Filter',
+    '无法连接达芬奇': 'Cannot connect to DaVinci Resolve',
+    '达芬奇没有打开的项目': 'No project is open in DaVinci Resolve',
+    '项目没有时间线': 'The project has no timeline',
+    'refresh 异常: {0}: {1}': 'refresh error: {0}: {1}',
+    '缩略图异常: {0}: {1}': 'thumbnail error: {0}: {1}',
+    '缩略图为空: {0!r}': 'thumbnail empty: {0!r}',
+    '缩略图 keys={0} w={1} h={2} data_len={3}': 'thumbnail keys={0} w={1} h={2} data_len={3}',
+    '缩略图类型异常: {0}': 'thumbnail type error: {0}',
+    'ExportFrame 空结果 offset={0}': 'ExportFrame empty result offset={0}',
+    'ExportFrame 结果无 data: {0} keys={1}': 'ExportFrame result has no data: {0} keys={1}',
+    'ExportFrame 成功 offset={0} size={1}': 'ExportFrame ok offset={0} size={1}',
+    'ExportFrame 异常: {0}: {1}': 'ExportFrame error: {0}: {1}',
+    '2×2 等大': '2×2 equal',
+    '源图左大 · 右列三小': 'Source large left · three small right',
+    '源图右大 · 左列三小': 'Source large right · three small left',
+    '源图上大 · 下排三小': 'Source large top · three small below',
+    '源图下大 · 上排三小': 'Source large bottom · three small above',
+    '已连接达芬奇': 'Connected to DaVinci Resolve',
+    '连接失败': 'Connection failed',
+    '无法连接达芬奇：{0}\n\n请确认达芬奇已打开且有项目。': 'Cannot connect to DaVinci Resolve: {0}\n\nMake sure DaVinci Resolve is open with a project loaded.',
+    '当前片段：—': 'Current clip: —',
+    '元数据：等待播放头…': 'Metadata: waiting for playhead…',
+    ' 曝光 / 暗部评价 ': ' Exposure / shadow evaluation ',
+    '综合判定：等待画面…': 'Overall: waiting for frame…',
+    '指标': 'Metric',
+    '官方参考': 'Official reference',
+    '画面实测': 'Measured',
+    '偏差': 'Deviation',
+    '判定': 'Verdict',
+    '18% 中灰（曝光）': '18% mid gray (exposure)',
+    '黑位（暗部基准）': 'Black level (shadow reference)',
+    '高光 / 暗部截断': 'Highlight / shadow clipping',
+    '实测：中灰 = 亮度中位值 P50 · 黑位 = 最暗 1% 基准 P1；EV 按官方曲线精确解码换算；阈值为工程惯例': 'Measured: mid gray = luma median P50 · black = darkest-1% reference P1; EV decoded exactly via the official curve; thresholds are engineering convention',
+    '跟随播放头': 'Follow playhead',
+    '分析跟随调色': 'Analysis follows grade',
+    '新帧自动适应': 'Auto-fit new frames',
+    '分析域：': 'Domain:',
+    '布局：': 'Layout:',
+    '缩放：': 'Zoom:',
+    '适应': 'Fit',
+    '参考标准': 'Reference',
+    '就绪': 'Ready',
+    ' 主视图 ': ' Main view ',
+    ' {0}区域 ': ' {0} zone ',
+    '布局：{0}': 'Layout: {0}',
+    '参考标准与数据来源': 'Reference standards and sources',
+    '未知': 'unknown',
+    '【当前项目色彩科学（实时检测）】\n• 色彩科学模式：{0}\n• 输出色彩空间：{1}\n• 显示域参考：{2}，18% 灰 = {3:.1f} IRE（{4}）\n': '[Current project colour science (live detection)]\n• Colour science mode: {0}\n• Output colour space: {1}\n• Display-domain reference: {2}, 18% gray = {3:.1f} IRE ({4})\n',
+    '关闭': 'Close',
+    '轮询线程启动': 'poll thread started',
+    '轮询 tc={0!r} clip={1!r} follow_grade={2}': 'poll tc={0!r} clip={1!r} follow_grade={2}',
+    '轮询异常: {0}: {1}': 'poll error: {0}: {1}',
+    '无法获取画面（播放头可能不在片段上）': 'Cannot get a frame (playhead may not be on a clip)',
+    '画面：源文件原图 · 分析：达芬奇渲染（跟随调色）': 'View: source file original · Analysis: Resolve render (follows grade)',
+    '画面与分析：源文件原图（不跟随调色）': 'View and analysis: source file original (does not follow grade)',
+    '达芬奇渲染图（源文件不可读）': 'Resolve render (source file unreadable)',
+    '源文件原图': 'Source file original',
+    '分析出错: {0}': 'Analysis error: {0}',
+    'Log 原始素材选 {0}': 'for Log originals choose {0}',
+    '机型：{0}（{1} ✓）': 'Camera: {0} ({1} ✓)',
+    '机型：{0}（建议：{1}；当前 {2}）': 'Camera: {0} (suggested: {1}; current {2})',
+    '机型：未识别（显示域适用于已 bake LUT 的素材）': 'Camera: not recognised (display domain suits material with a baked LUT)',
+    '当前片段：{0}   |   播放头 {1}   |   {2}   |   图源：{3}': 'Current clip: {0}   |   Playhead {1}   |   {2}   |   Source: {3}',
+    '片场元数据（CSV）：': 'On-set metadata (CSV): ',
+    '片场元数据：CSV 中未找到此素材': 'On-set metadata: clip not found in CSV',
+    '图源：{0} · {1}×{2} · 域：{3}': 'Source: {0} · {1}×{2} · Domain: {3}',
+    '{0}：画面中无此区域': '{0}: no pixels in this zone',
+    '{0}  IRE {1:.1f}%{2}  偏差 {3:.1f}%{4} {5}  占比 {6:.0f}%  亮暗：{7}': '{0}  IRE {1:.1f}%{2}  deviation {3:.1f}%{4} {5}  share {6:.0f}%  level: {7}',
+    '已分析 {0}（{1}）': 'Analysed {0} ({1})',
+    ' 曝光 / 暗部评价 · 域：{0}（参考：{1}） ': ' Exposure / shadow evaluation · Domain: {0} (reference: {1}) ',
+    '贴黑': 'at black',
+    '{0:.4f}（{1}/1023 · 灰下{2}）': '{0:.4f} ({1}/1023 · {2} below gray)',
+    '{0:+.0f} 步（10bit）': '{0:+.0f} steps (10-bit)',
+    '高 {0:.2f}% · 暗 {1:.2f}%': 'High {0:.2f}% · Low {1:.2f}%',
+    '综合判定：{0}': 'Overall: {0}',
+    '实测：中灰 = 亮度中位值 P50 · 黑位 = 最暗 1% 基准 P1；EV 按官方曲线精确解码；统计已剔除时间线黑边；阈值为工程惯例': 'Measured: mid gray = luma median P50 · black = darkest-1% reference P1; EV decoded exactly via the official curve; timeline letterbox excluded; thresholds are engineering convention',
+    ' ｜ 显示域随项目输出：{0}': ' | Display domain follows project output: {0}',
+    ' ｜ 分析图含调色：Log 域仅适用于 Log 直通时间线': ' | Analysis image includes the grade: Log domains only suit Log pass-through timelines',
+    '绿▏参考灰·黑   橙▏实测P50·P1': 'Green: reference gray/black   Orange: measured P50/P1',
+    '正在重算 {0}…': 'Recomputing {0}…',
+    '显示域（{0} · 随项目输出）': 'Display domain ({0} · follows project output)',
+    '项目输出：{0}；18% 灰 = {1:.1f} IRE（{2}）': 'Project output: {0}; 18% gray = {1:.1f} IRE ({2})',
+    '项目输出检测：{0} → 显示域 = {1}，18% 灰 {2:.1f} IRE{3}': 'Project output detected: {0} → display domain = {1}, 18% gray {2:.1f} IRE{3}',
+    'J-DIT Analyzer v{0} 子进程启动 (PID {1})': 'J-DIT Analyzer v{0} child process started (PID {1})',
+    'Tk 主窗口创建成功': 'Tk main window created',
+    '恢复窗口: {0}x{1}+{2}+{3}（记录 {4}x{5}+{6}+{7}，已按屏幕校验）': 'Restored window: {0}x{1}+{2}+{3} (recorded {4}x{5}+{6}+{7}, validated against screen)',
+    '界面构建完成，进入主循环': 'UI built, entering main loop',
+    '窗口已关闭': 'Window closed',
+    '[提示] J-DIT Analyzer v{0} 已在运行。': '[notice] J-DIT Analyzer v{0} is already running.',
+    '[启动] J-DIT Analyzer v{0} 窗口已拉起': '[start] J-DIT Analyzer v{0} window launched',
+    '系统设置': 'System Settings',
+    '界面语言': 'UI language',
+    '中文': '中文',
+    '双语': 'Bilingual',
+    '界面颜色': 'Appearance',
+    '自动跟随系统': 'Auto (follow system)',
+    '明亮': 'Light',
+    '暗色': 'Dark',
+    '保存': 'Save',
+    '取消': 'Cancel',
+    '设置已保存，重启应用后生效。': 'Settings saved. Restart the app for them to take effect.',
+    '语言与颜色在重启应用后生效（当前窗口不重建，避免丢失正在进行的工作）。': 'Language and appearance take effect after restarting the app (the current window is not rebuilt, so work in progress is not lost).',
+    '当前系统外观：{0}': 'Current system appearance: {0}',
+    '检测不到系统外观时，自动模式默认使用暗色。': 'If the system appearance cannot be detected, Auto falls back to dark.',
+    '保存设置失败：{0}': 'Failed to save settings: {0}',
+}
+
+
+# 界面语言：zh 中文 / en English / both 双语（默认中文，保持原有界面）
+# UI language: zh Chinese / en English / both bilingual (Chinese by default)
+_LANG = "zh"
+# 界面颜色：auto 自动跟随系统 / light 明亮 / dark 暗色（默认自动）
+# Appearance: auto follow system / light / dark (auto by default)
+_APPEARANCE = "auto"
+_RESOLVED_APPEARANCE = "dark"
+_SETTINGS = {"language": "zh", "appearance": "auto"}
+GUI_LANGUAGES = ("zh", "en", "both")
+GUI_APPEARANCES = ("auto", "light", "dark")
+
+
+def t(key, *args):
+    """按当前界面语言取文案；key 为中文模板（{0} 等占位符），双语档中英并列。
+    Look up UI text by its Chinese template key; bilingual mode joins both.
+    数据值/导出格式不走这里，不随语言变。
+    Data values and export formats never go through here."""
+    zh = I18N_ZH.get(key, key)
+    en = I18N_EN.get(key, key)
+    if args:
+        zh = zh.format(*args)
+        en = en.format(*args)
+    if _LANG == "en":
+        return en
+    if _LANG == "both":
+        if zh == en:
+            return zh
+        sep = "\n" if ("\n" in zh or len(zh) > 24) else " / "
+        return zh + sep + en
+    return zh
+
+
+def gui_settings_dir():
+    """用户配置目录（可用环境变量 JDIT_GUI_SETTINGS_DIR 覆盖，测试隔离用）。
+    User config directory (JDIT_GUI_SETTINGS_DIR overrides, for tests)."""
+    override = os.environ.get("JDIT_GUI_SETTINGS_DIR")
+    if override:
+        return override
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/J-DIT")
+    if sys.platform.startswith("win"):
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "J-DIT")
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, "j-dit")
+
+
+def gui_settings_path():
+    """两个 Tkinter GUI 共用的系统设置文件（语言+颜色）。
+    Shared system-settings file (language + appearance) for both Tk GUIs."""
+    return os.path.join(gui_settings_dir(), "gui-settings.json")
+
+
+def load_gui_settings():
+    """读系统设置；文件缺失/损坏/取值非法一律回默认（中文+自动），不报错。
+    Read settings; missing/corrupt/invalid values fall back to defaults."""
+    settings = {"language": "zh", "appearance": "auto"}
+    try:
+        with open(gui_settings_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            if data.get("language") in GUI_LANGUAGES:
+                settings["language"] = data["language"]
+            if data.get("appearance") in GUI_APPEARANCES:
+                settings["appearance"] = data["appearance"]
+    except Exception:
+        pass
+    return settings
+
+
+def save_gui_settings(language, appearance):
+    """把语言/颜色选择写进用户配置目录；非法取值抛 ValueError。
+    Persist language/appearance to the user config directory."""
+    if language not in GUI_LANGUAGES:
+        raise ValueError("language must be one of %r" % (GUI_LANGUAGES,))
+    if appearance not in GUI_APPEARANCES:
+        raise ValueError("appearance must be one of %r" % (GUI_APPEARANCES,))
+    path = gui_settings_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    data = {"language": language, "appearance": appearance}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    _SETTINGS.update(data)
+    return path
+
+
+def detect_system_appearance():
+    """启动时检测系统外观，返回 "dark"/"light"；检测不到返回 None。
+    Detect the system appearance at startup; None when undetectable."""
+    try:
+        if sys.platform == "darwin":
+            r = subprocess.run(["defaults", "read", "-g", "AppleInterfaceStyle"],
+                               capture_output=True, text=True, timeout=2)
+            if r.returncode == 0:
+                return "dark" if r.stdout.strip() == "Dark" else "light"
+            if "does not exist" in (r.stderr or ""):
+                return "light"   # mac 上无此键即浅色外观
+            return None
+        if sys.platform.startswith("win"):
+            import winreg
+            key = winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+            value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+            return "light" if value else "dark"
+        r = subprocess.run(
+            ["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
+            capture_output=True, text=True, timeout=2)
+        out = (r.stdout or "").strip().strip("'").lower()
+        if out in ("prefer-dark", "dark"):
+            return "dark"
+        if out in ("prefer-light", "light"):
+            return "light"
+        r = subprocess.run(
+            ["gsettings", "get", "org.gnome.desktop.interface", "gtk-theme"],
+            capture_output=True, text=True, timeout=2)
+        if r.returncode == 0 and r.stdout.strip():
+            return "dark" if "dark" in r.stdout.lower() else "light"
+    except Exception:
+        pass
+    return None
+
+
+def resolve_appearance(appearance=None):
+    """把颜色模式解析成实际的 "dark"/"light"：自动=跟随系统，
+    检测不到系统外观时默认暗色（设置面板里有说明）。
+    Resolve to the effective "dark"/"light"; Auto follows the system and
+    falls back to dark when the system appearance cannot be detected."""
+    mode = appearance or _APPEARANCE
+    if mode in ("light", "dark"):
+        return mode
+    return detect_system_appearance() or "dark"
+
+
+def open_gui_settings_dialog(root, colors):
+    """系统设置弹窗：语言（中文/English/双语）+ 颜色（自动/明亮/暗色）。
+    保存只写配置，重启应用后生效（弹窗内有说明）；返回控件 dict 供测试。
+    System-settings dialog; saving writes config only and takes effect on
+    restart (explained in the dialog). Returns a widget dict for tests."""
+    top = tk.Toplevel(root)
+    top.title(t('系统设置'))
+    top.configure(bg=colors["bg"])
+    top.transient(root)
+    top.resizable(False, False)
+    frame = tk.Frame(top, bg=colors["bg"], padx=18, pady=14)
+    frame.pack(fill="both", expand=True)
+    lang_var = tk.StringVar(value=_SETTINGS["language"])
+    appearance_var = tk.StringVar(value=_SETTINGS["appearance"])
+
+    def _label(text, bold=False, dim=False):
+        return tk.Label(frame, text=text, bg=colors["bg"],
+                        fg=colors["dim"] if dim else colors["fg"],
+                        font=("PingFang SC", 12, "bold") if bold else ("PingFang SC", 11),
+                        anchor="w", justify="left", wraplength=440)
+
+    def _radio(text, var, value):
+        return tk.Radiobutton(
+            frame, text=text, variable=var, value=value, bg=colors["bg"],
+            fg=colors["fg"], selectcolor=colors["card"],
+            activebackground=colors["bg"], activeforeground=colors["fg"],
+            font=("PingFang SC", 12), anchor="w")
+
+    _label(t('界面语言'), bold=True).pack(fill="x")
+    _radio(t('中文'), lang_var, "zh").pack(fill="x", padx=(12, 0))
+    _radio("English", lang_var, "en").pack(fill="x", padx=(12, 0))
+    _radio(t('双语'), lang_var, "both").pack(fill="x", padx=(12, 0))
+    _label(t('界面颜色'), bold=True).pack(fill="x", pady=(12, 0))
+    _radio(t('自动跟随系统'), appearance_var, "auto").pack(fill="x", padx=(12, 0))
+    _radio(t('明亮'), appearance_var, "light").pack(fill="x", padx=(12, 0))
+    _radio(t('暗色'), appearance_var, "dark").pack(fill="x", padx=(12, 0))
+    detected = detect_system_appearance()
+    detected_text = (t('暗色') if detected == "dark"
+                     else t('明亮') if detected == "light" else t('未检测到'))
+    _label(t('当前系统外观：{0}', detected_text), dim=True).pack(fill="x", pady=(12, 0))
+    _label(t('检测不到系统外观时，自动模式默认使用暗色。'), dim=True).pack(fill="x")
+    _label(t('语言与颜色在重启应用后生效（当前窗口不重建，避免丢失正在进行的工作）。'),
+           dim=True).pack(fill="x", pady=(6, 0))
+
+    btns = tk.Frame(frame, bg=colors["bg"])
+    btns.pack(fill="x", pady=(14, 0))
+
+    def _save():
+        try:
+            save_gui_settings(lang_var.get(), appearance_var.get())
+        except Exception as exc:
+            messagebox.showerror(t('系统设置'), t('保存设置失败：{0}', exc),
+                                 parent=top)
+            return
+        messagebox.showinfo(t('系统设置'), t('设置已保存，重启应用后生效。'),
+                            parent=top)
+        top.destroy()
+
+    save_btn = ttk.Button(btns, text=t('保存'), command=_save)
+    save_btn.pack(side="right")
+    ttk.Button(btns, text=t('取消'), command=top.destroy).pack(
+        side="right", padx=(0, 8))
+    return {"top": top, "language_var": lang_var,
+            "appearance_var": appearance_var, "save_button": save_btn}
+
+
 _dbg_last = {}
 def _dbg(msg):
     """诊断日志（同类消息 5 秒节流），写 /tmp/jdit_analyzer_gui.log"""
@@ -77,10 +656,10 @@ def _dbg(msg):
     _dbg_last[key] = now
     try:
         with open("/tmp/jdit_analyzer_gui.log", "a") as f:
-            f.write(f"[{_t.strftime('%H:%M:%S')}] [诊断] {msg}\n")
+            f.write(t('[{0}] [诊断] {1}\n', _t.strftime('%H:%M:%S'), msg))
     except Exception:
         pass
-APP_TITLE = f"J-DIT Analyzer v{VERSION} — DIT 分区分析"
+APP_TITLE = t('J-DIT Analyzer v{0} — DIT 分区分析', VERSION)
 GUI_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = "/tmp/jdit_analyzer_gui.log"
 LOCK_PATH = f"/tmp/jdit_analyzer_v{VERSION.replace('.', '_')}.lock"
@@ -90,6 +669,7 @@ RESOLVE_PROC_PATTERN = r"DaVinci Resolve( Studio)?\.app/Contents/MacOS/Resolve" 
 RESOLVE_BUNDLE_ID = "com.blackmagic-design.DaVinciResolve"
 
 # 达芬奇脚本 API（外部进程连接）
+# DaVinci Resolve scripting API (external process connection)
 RESOLVE_API = "/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting"
 RESOLVE_LIB_CANDIDATES = [
     "/Applications/DaVinci Resolve Studio.app/Contents/Libraries/Fusion/fusionscript.so",
@@ -115,6 +695,7 @@ IMAGE_EXTS = {".tif", ".tiff", ".png", ".jpg", ".jpeg", ".bmp", ".dpx"}
 
 # ============================================================
 # 各家 Log 曲线（官方公式）
+# Log curves per maker (official formulas)
 # ------------------------------------------------------------
 # 公式转录自各厂商白皮书，并与 colour-science 开源库逐点交叉核对：
 #   S-Log3 10bit 码值 [0%,18%,90%] = [95,420,598] ✓（Sony 官方表）
@@ -193,14 +774,15 @@ def _dlog_dec(y):
         return (y - 0.0929) / 6.025
     return (10 ** (3.89616 * y - 2.27752) - 0.0108) / 0.9892
 
-# --- 显示域 BT.1886（gamma 2.4）---
+# --- 显示域 BT.1886（gamma 2.4）/ Display domain BT.1886 ---
 def _disp_enc(x):
     return x ** (1 / 2.4)
 
 def _disp_dec(y):
     return y ** 2.4
 
-# --- 显示域其他官方曲线（随项目输出自动匹配）---
+# --- 显示域其他官方曲线（随项目输出自动匹配）
+# --- Other official display curves (auto-matched to project output) ---
 def _srgb_enc(x):
     return 12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055
 
@@ -219,37 +801,38 @@ def _r709_dec(y):
 DISPLAY_CURVES = [
     (("709-a", "709a"), "Rec.709-A γ1.95",
      lambda x: x ** (1 / 1.95), lambda y: y ** 1.95,
-     "ARRI Rec.709-A（γ1.95 幂函数，官方定义）"),
+     t('ARRI Rec.709-A（γ1.95 幂函数，官方定义）')),
     (("gamma 2.4", "bt.1886", "1886"), "BT.1886 γ2.4",
-     _disp_enc, _disp_dec, "ITU-R BT.1886 官方换算"),
+     _disp_enc, _disp_dec, t('ITU-R BT.1886 官方换算')),
     (("gamma 2.2",), "γ2.2",
      lambda x: x ** (1 / 2.2), lambda y: y ** 2.2,
-     "幂函数 γ2.2"),
+     t('幂函数 γ2.2')),
     (("srgb",), "sRGB",
-     _srgb_enc, _srgb_dec, "IEC 61966-2-1（sRGB）官方分段函数"),
+     _srgb_enc, _srgb_dec, t('IEC 61966-2-1（sRGB）官方分段函数')),
     (("scene", "rec.709", "rec709"), "Rec.709 (Scene)",
-     _r709_enc, _r709_dec, "ITU-R BT.709 摄影机 OETF（官方公式）"),
+     _r709_enc, _r709_dec, t('ITU-R BT.709 摄影机 OETF（官方公式）')),
 ]
 
 
 def detect_display_profile(cs):
     """按项目色彩科学设置（colorSpaceOutput 等）返回显示域参数。
-    返回 dict：label / gray / enc / dec / src / detected / warning。"""
+    返回 dict：label / gray / enc / dec / src / detected / warning。
+    Display-domain parameters from the project colour science settings."""
     out = (cs or {}).get("output") or ""
     name_l = out.lower()
     warn = ""
     if any(k in name_l for k in ("hlg", "pq", "2084", "2100")):
-        warn = f"项目输出为 HDR（{out}）：SDR 显示域参考不适用，数值仅供参考"
+        warn = t('项目输出为 HDR（{0}）：SDR 显示域参考不适用，数值仅供参考', out)
     elif any(k in name_l for k in ("intermediate", "wide gamut", "davinci")):
-        warn = f"项目输出为 Log/宽色域（{out}）：显示域参考不适用，建议按对应 Log 曲线评价"
+        warn = t('项目输出为 Log/宽色域（{0}）：显示域参考不适用，建议按对应 Log 曲线评价', out)
     for keys, label, enc, dec, src in DISPLAY_CURVES:
         if any(k in name_l for k in keys):
             return {"label": label, "gray": enc(0.18), "enc": enc, "dec": dec,
-                    "src": src, "detected": out, "warning": warn}
+                    "src": t(src), "detected": out, "warning": warn}
     return {"label": "BT.1886 γ2.4", "gray": 0.18 ** (1 / 2.4),
             "enc": _disp_enc, "dec": _disp_dec,
-            "src": "ITU-R BT.1886", "detected": out or "未检测到",
-            "warning": warn or ("" if out else "未识别项目输出，按 BT.1886 γ2.4 假定")}
+            "src": "ITU-R BT.1886", "detected": out or t('未检测到'),
+            "warning": warn or ("" if out else t('未识别项目输出，按 BT.1886 γ2.4 假定'))}
 
 
 def _mk_log_profile(key, name, enc, dec, per_stop, src, note):
@@ -265,32 +848,39 @@ def _mk_log_profile(key, name, enc, dec, per_stop, src, note):
 
 PROFILES = {
     "display": {
-        "key": "display", "name": "显示域 (BT.1886 Gamma 2.4)",
+        "key": "display", "name": t('显示域 (BT.1886 Gamma 2.4)'),
         "enc": _disp_enc, "dec": _disp_dec,
         "gray": 0.18 ** (1 / 2.4), "black": 0.0,
         "high_t": 0.75, "low_t": 0.25,
-        "per_stop": None, "src": "官方",
-        "note": "18% 灰 = 48.9 IRE（0.18^(1/2.4)）；分区 25/75 IRE = 达芬奇 Lift/Gamma/Gain 官方作用区",
+        "per_stop": None, "src": t('官方'),
+        "note": t('18% 灰 = 48.9 IRE（0.18^(1/2.4)）；分区 25/75 IRE = 达芬奇 Lift/Gamma/Gain 官方作用区'),
     },
     "logc4": _mk_log_profile(
-        "logc4", "ARRI LogC4（ALEXA 35）", _logc4_enc, _logc4_dec, 0.056, "官方",
-        "18% 灰 0.2784（285/1023）；黑位 0.0929（95/1023）；1.0 = 灰上 +11.4EV——ARRI LogC4 白皮书（2022）"),
+        "logc4", "ARRI LogC4（ALEXA 35）", _logc4_enc, _logc4_dec, 0.056, t('官方'),
+        t('18% 灰 0.2784（285/1023）；黑位 0.0929（95/1023）；1.0 = 灰上 +11.4EV——ARRI LogC4 白皮书（2022）')),
     "logc3": _mk_log_profile(
-        "logc3", "ARRI LogC3（EI800）", _logc3_enc, _logc3_dec, 0.071, "官方",
-        "18% 灰 0.3910（400/1023）；黑位 0.0928——ARRI LogC3 白皮书（SUP 3.x）"),
+        "logc3", "ARRI LogC3（EI800）", _logc3_enc, _logc3_dec, 0.071, t('官方'),
+        t('18% 灰 0.3910（400/1023）；黑位 0.0928——ARRI LogC3 白皮书（SUP 3.x）')),
     "slog3": _mk_log_profile(
-        "slog3", "Sony S-Log3", _slog3_enc, _slog3_dec, 0.073, "官方",
-        "18% 灰 0.4106（420/1023）；90% 白 0.5846（598/1023）；黑位 0.0929——Sony S-Log3 技术概要"),
+        "slog3", "Sony S-Log3", _slog3_enc, _slog3_dec, 0.073, t('官方'),
+        t('18% 灰 0.4106（420/1023）；90% 白 0.5846（598/1023）；黑位 0.0929——Sony S-Log3 技术概要')),
     "log3g10": _mk_log_profile(
-        "log3g10", "RED Log3G10", _log3g10_enc, _log3g10_dec, 0.062, "官方",
-        "18% 灰 1/3（341/1023）；黑位 0.0916；1.0 = 灰上恰好 +10EV——RED Log3G10 白皮书（2017）"),
+        "log3g10", "RED Log3G10", _log3g10_enc, _log3g10_dec, 0.062, t('官方'),
+        t('18% 灰 1/3（341/1023）；黑位 0.0916；1.0 = 灰上恰好 +10EV——RED Log3G10 白皮书（2017）')),
     "dlog": _mk_log_profile(
-        "dlog", "DJI D-Log", _dlog_enc, _dlog_dec, 0.073, "官方",
-        "18% 灰 0.3988（408/1023）；黑位 0.0929——DJI D-Log 白皮书（2017）"),
+        "dlog", "DJI D-Log", _dlog_enc, _dlog_dec, 0.073, t('官方'),
+        t('18% 灰 0.3988（408/1023）；黑位 0.0929——DJI D-Log 白皮书（2017）')),
 }
 DOMAIN_KEYS = list(PROFILES.keys())
+# 导入时（默认中文）快照各域/分区文案的中文模板，apply_gui_settings 按语言刷新；
+# CLI 无 GUI 加载本模块时不调用 apply，输出保持中文不变。
+# Snapshot the Chinese templates at import; apply_gui_settings re-renders
+# them per language. Headless CLI loading never calls apply, so its
+# output stays Chinese exactly as before.
+_PROFILE_TEXT_ZH = {k: (v["name"], v["src"], v["note"]) for k, v in PROFILES.items()}
 
 # 摄影机厂商识别：文件名模式 → (厂商, 建议 Log 域 key)
+# Camera maker detection: file-name pattern -> (maker, suggested Log domain)
 # 注意：识别的是"拍摄机型"；素材若已 bake LUT（如现场调色 TIFF/QuickTime）仍应选显示域
 CAM_PATTERNS = [
     # ARRI: A_0005C004_260405_…（字母_四位卡号C三位条号_日期）——ALEXA 35 与老机型命名相同
@@ -305,7 +895,8 @@ CAM_PATTERNS = [
 
 
 def detect_camera(filename):
-    """按素材文件名识别摄影机厂商。返回 (厂商名, Log域key) 或 None。"""
+    """按素材文件名识别摄影机厂商。返回 (厂商名, Log域key) 或 None。
+    Camera maker from the clip file name: (maker, Log domain key) or None."""
     base = os.path.basename(filename or "")
     for pat, domain, maker in CAM_PATTERNS:
         if re.match(pat, base):
@@ -314,110 +905,44 @@ def detect_camera(filename):
 
 
 # 目标范围（行业惯例，非官方强制标准）
+# Target ranges (industry convention, not an official standard)
 ZONE_TARGETS = {
-    "highlights":    {"name": "高光",          "ire": (70, 90), "diff_limit": 5},
-    "midtones_skin": {"name": "中间调（含肤色）", "ire": (40, 65), "diff_limit": 3},
-    "shadows":       {"name": "暗部",          "ire": (2, 10),  "diff_limit": 12},
+    "highlights":    {"name": t('高光'),          "ire": (70, 90), "diff_limit": 5},
+    "midtones_skin": {"name": t('中间调（含肤色）'), "ire": (40, 65), "diff_limit": 3},
+    "shadows":       {"name": t('暗部'),          "ire": (2, 10),  "diff_limit": 12},
 }
 ZONE_ORDER = ["highlights", "midtones_skin", "shadows"]
-ZONE_SHORT = {"highlights": "高光", "midtones_skin": "中间调", "shadows": "暗部"}
+ZONE_SHORT = {"highlights": t('高光'), "midtones_skin": t('中间调'), "shadows": t('暗部')}
+_ZONE_TEXT_ZH = {k: v["name"] for k, v in ZONE_TARGETS.items()}
+_ZONE_SHORT_ZH = dict(ZONE_SHORT)
 
-REF_INFO = """【参考标准与数据来源】（v4.6：全表经官方曲线公式逐一验证）
-
-▎曝光 / 暗部评价方法
-• 中灰实测 = 画面亮度中位值（P50）
-  黑位实测 = 最暗 1% 像素基准（P1）
-  —— 全画面统计：画面中没有灰卡时，它代表整体曝光水平而非精确曝光点；
-     精确校准请在画面内放置 18% 灰卡
-• EV 偏差 = 按各厂 Log 曲线官方公式解码为场景线性后计算
-  log2(实测场景线性 / 0.18) —— 精确换算；
-  各 Log 曲线"每档增量"并非常数（如 LogC4 灰处约 0.056、趋上限约 0.065），
-  故不用"每档≈常数"近似
-• 判定阈值（工程惯例，非官方标准）：
-  —— 中灰 ±1/3EV 内正常；超 ±2/3EV 判偏亮/偏暗（配合截断→过曝/欠曝倾向）
-  —— 黑位 ±15 步（10bit 码值）内正常（含噪点底）；
-     超过 ±40 步为明显异常——偏低=压黑、偏高=抬黑（雾感）
-  —— 高光/暗部截断 ≥1% 提示溢出（0.2–1% 为轻微）；
-     截断 = 渲染图在 1.0/0.0 极值的像素占比（8bit 渲染估计值）
-
-▎各域官方参考锚点（18% 中灰 / 黑位 / 分区界）
-• ARRI LogC4（ALEXA 35）：中灰 0.2784（285/1023）· 黑位 0.0929（95/1023）
-  分区 [0.163, 0.429] · 编码 1.0 = 中灰上 +11.4EV
-  —— ARRI LogC4 白皮书（2022）公式精确计算
-  ⚠ v4.5 及以前曾误用 0.391 作 LogC4 中灰（0.391 实为 LogC3 的中灰），
-    v4.6 已修正；黑位也按官方曲线重定
-• ARRI LogC3（ALEXA Classic / Mini / Amira，EI800）：
-  中灰 0.3910（400/1023）· 黑位 0.0928 · 分区 [0.227, 0.573]
-  —— ARRI LogC3 白皮书（SUP 3.x）
-• Sony S-Log3：中灰 0.4106（420/1023）· 90% 白 0.5846（598/1023）
-  黑位 0.0929 · 分区 [0.243, 0.598]
-  —— Sony S-Log3 技术概要官方码值表（95/420/598）
-• RED Log3G10：中灰 0.3333（1/3，341/1023）· 黑位 0.0916（94/1023）
-  分区 [0.197, 0.495] · 编码 1.0 = 中灰上恰好 +10EV
-  —— RED Log3G10 白皮书（2017）
-• DJI D-Log：中灰 0.3988（408/1023）· 黑位 0.0929 · 分区 [0.232, 0.587]
-  —— DJI D-Log 白皮书（2017）曲线公式
-• 显示域（随项目输出自动匹配）：18% 灰随输出曲线变化——
-  Rec.709 (Scene) 40.9 IRE / Rec.709-A 41.5 / γ2.2 45.9 /
-  sRGB 46.1 / BT.1886 γ2.4 48.9；分区 25/75 IRE 恒定
-  （对应达芬奇 Lift/Gamma/Gain 官方作用区）
-  —— 项目设置 colorSpaceOutput 自动检测；
-     HDR（PQ/HLG）与 Log/宽色域输出不适用，界面会给出警告
-• 行业共识：四家厂商的 Log 黑位全部锚定在 94–95/1023（约 9.2%）
-
-▎分区边界
-• 各 Log 域 = 中灰 ±2.5EV（Zone System 区域曝光法），按官方曲线精确编码计算
-• 显示域 = 25/75 IRE（达芬奇 Lift/Gamma/Gain 作用区）
-
-▎亮度目标范围（行业惯例，非官方强制标准）
-• 高光 70-90 IRE / 中间调·肤色 40-65 IRE / 暗部 2-10 IRE
-  —— 调色行业惯例（参考：Alexis Van Hurkman《Color Correction
-     Handbook》、Netflix 制作实践）；肤色实际范围因人种、
-     光线、LUT 而异，此处给出通用区间
-• RGB 通道偏差阈值（高5% / 中3% / 暗12%）—— 工程经验值
-• 分区亮暗判定：各分区 IRE 超出目标区间时按超出距离标注
-  偏亮 +N / 偏暗 −N（±5 IRE 内橙色提示，超过红色警示）
-
-▎图源说明（v4.7 双图架构）
-• 画面显示：优先源文件原图（原始分辨率，画质优先）；
-  视频素材显示达芬奇渲染图
-• 数值分析（默认"分析跟随调色"开）：取达芬奇渲染图（含调色与
-  输出变换），调色、播放头、切片段均实时刷新（约 0.3 秒检测间隔）；
-  渲染图自动裁掉时间线黑边（letterbox），分区/曝光统计不含黑边
-  ⚠ Log 域参考此时仅适用于 Log 直通时间线；
-    常规 Rec.709 输出的时间线请按显示域评价
-• 关闭"分析跟随调色"：数值分析改用源文件原图（不跟随调色，
-  适合 Log 原始素材 QC）
-• 素材已含显示 LUT（如现场调色导出的 TIFF/QuickTime）→ 选"显示域"
-• 界面按素材文件名自动识别拍摄机型并给出建议，但不会自动切换分析域
-• 镜头数据（焦段/光圈等）仅作元数据展示，不参与曝光参考判断
-"""
+REF_INFO = t("ref_info")   # apply_gui_settings 按语言刷新 / refreshed per language
 
 
 def classify_color_cast(r, g, b, diff_pct, diff_limit):
     if diff_pct <= diff_limit:
-        return "正常", "#3a8a3a"
+        return t('正常'), "#3a8a3a"
     mean = (r + g + b) / 3
     if mean <= 0:
-        return "正常", "#3a8a3a"
+        return t('正常'), "#3a8a3a"
     dr = (r - g) * 100
     db = (b - g) * 100
-    t = 1.5
-    if dr > t and db > t:
-        return "偏品(紫)", "#a05ac0"
-    if dr > t and db < -t:
-        return "偏红", "#d05050"
-    if dr < -t and db > t:
-        return "偏蓝", "#5070d0"
-    if dr < -t and db < -t:
-        return "偏绿", "#50a050"
-    if dr > t:
-        return "偏品红", "#c05090"
-    if dr < -t:
-        return "偏绿黄", "#90a030"
-    if db > t:
-        return "偏蓝紫", "#7060c0"
-    return "偏黄", "#c0a030"
+    thresh = 1.5
+    if dr > thresh and db > thresh:
+        return t('偏品(紫)'), "#a05ac0"
+    if dr > thresh and db < -thresh:
+        return t('偏红'), "#d05050"
+    if dr < -thresh and db > thresh:
+        return t('偏蓝'), "#5070d0"
+    if dr < -thresh and db < -thresh:
+        return t('偏绿'), "#50a050"
+    if dr > thresh:
+        return t('偏品红'), "#c05090"
+    if dr < -thresh:
+        return t('偏绿黄'), "#90a030"
+    if db > thresh:
+        return t('偏蓝紫'), "#7060c0"
+    return t('偏黄'), "#c0a030"
 
 
 def analyze_frame(rgb_float, profile):
@@ -452,6 +977,7 @@ def analyze_frame(rgb_float, profile):
 
 # ============================================================
 # 曝光 / 暗部评价
+# Exposure / shadow evaluation
 # ============================================================
 def measure_exposure(luma, profile):
     """曝光/暗部测量。返回 dict（详见 REF_INFO 评价方法）。"""
@@ -485,7 +1011,7 @@ def measure_exposure(luma, profile):
 def format_ev(ev):
     """EV 数值格式化：超范围截断显示"""
     if ev is None:
-        return "低于黑位"
+        return t('低于黑位')
     if ev > 10:
         return "＞+10EV"
     if ev < -10:
@@ -494,61 +1020,62 @@ def format_ev(ev):
 
 
 def eval_verdicts(m, profile):
-    """根据测量值生成判定文案与颜色。返回 (中灰, 黑位, 截断, 综合) 各 (文本, 颜色)。"""
+    """根据测量值生成判定文案与颜色。返回 (中灰, 黑位, 截断, 综合) 各 (文本, 颜色)。
+    Verdict text+colour per measurement: (gray, black, clipping, summary)."""
     # --- 曝光（中灰）---
     ev = m["ev_gray"]
     if ev is None:
-        gray_v = ("严重偏暗（低于黑位）", WARN_RED)
+        gray_v = (t('严重偏暗（低于黑位）'), WARN_RED)
     elif abs(ev) <= 1.0 / 3:
-        gray_v = ("曝光正常", OK_GREEN)
+        gray_v = (t('曝光正常'), OK_GREEN)
     elif abs(ev) <= 2.0 / 3:
-        gray_v = (f"轻微偏{'亮' if ev > 0 else '暗'}", ORANGE)
+        gray_v = (t('轻微偏{0}', t('亮') if ev > 0 else t('暗')), ORANGE)
     else:
-        word = "偏亮" if ev > 0 else "偏暗"
+        word = t('偏亮') if ev > 0 else t('偏暗')
         if (ev > 2.0 / 3 and m["clip_hi"] >= 1.0) or (ev < -2.0 / 3 and m["clip_lo"] >= 1.0):
-            word += f"（{'过曝' if ev > 0 else '欠曝'}倾向）"
+            word += t('（{0}倾向）', t('过曝') if ev > 0 else t('欠曝'))
         gray_v = (word, WARN_RED if abs(ev) > 1.0 else ORANGE)
 
     # --- 黑位 ---
     steps = m["black_steps"]
     if m["p01"] >= profile["low_t"]:
-        black_v = ("画面无暗部（最暗像素已达中间调）", FG_DIM)
+        black_v = (t('画面无暗部（最暗像素已达中间调）'), FG_DIM)
     elif abs(steps) <= 15 and m["clip_lo"] >= 5:
-        black_v = (f"黑位贴零（{m['clip_lo']:.0f}% 压在黑位）",
+        black_v = (t('黑位贴零（{0:.0f}% 压在黑位）', m['clip_lo']),
                    WARN_RED if m["clip_lo"] >= 20 else ORANGE)
     elif abs(steps) <= 15:
-        black_v = ("黑位正常", OK_GREEN)
+        black_v = (t('黑位正常'), OK_GREEN)
     elif steps > 0:
         if steps > 40:
-            black_v = (f"黑位偏高（抬黑明显）+{steps:.0f} 步", WARN_RED)
+            black_v = (t('黑位偏高（抬黑明显）+{0:.0f} 步', steps), WARN_RED)
         else:
-            black_v = (f"黑位偏高（抬黑）+{steps:.0f} 步", ORANGE)
+            black_v = (t('黑位偏高（抬黑）+{0:.0f} 步', steps), ORANGE)
     else:
         if steps < -40:
-            black_v = (f"黑位偏低（压黑明显）{steps:.0f} 步", WARN_RED)
+            black_v = (t('黑位偏低（压黑明显）{0:.0f} 步', steps), WARN_RED)
         else:
-            black_v = (f"黑位偏低（压黑）{steps:.0f} 步", ORANGE)
+            black_v = (t('黑位偏低（压黑）{0:.0f} 步', steps), ORANGE)
 
     # --- 截断 ---
     hi, lo = m["clip_hi"], m["clip_lo"]
     parts = []
     if hi >= 1.0:
-        parts.append(f"高光溢出 {hi:.1f}%")
+        parts.append(t('高光溢出 {0:.1f}%', hi))
     elif hi >= 0.2:
-        parts.append(f"高光截断轻微 {hi:.2f}%")
+        parts.append(t('高光截断轻微 {0:.2f}%', hi))
     if lo >= 1.0:
-        parts.append(f"暗部压黑 {lo:.1f}%")
+        parts.append(t('暗部压黑 {0:.1f}%', lo))
     elif lo >= 0.2:
-        parts.append(f"暗部截断轻微 {lo:.2f}%")
+        parts.append(t('暗部截断轻微 {0:.2f}%', lo))
     if not parts:
-        clip_v = ("无截断", OK_GREEN)
+        clip_v = (t('无截断'), OK_GREEN)
     else:
         clip_v = ("；".join(parts), WARN_RED if (hi >= 1.0 or lo >= 1.0) else ORANGE)
 
     # --- 综合 ---
     colors = [gray_v[1], black_v[1], clip_v[1]]
     worst = WARN_RED if WARN_RED in colors else (ORANGE if ORANGE in colors else OK_GREEN)
-    summary = (f"曝光：{gray_v[0]} ｜ 黑位：{black_v[0]} ｜ {clip_v[0]}", worst)
+    summary = (t('曝光：{0} ｜ 黑位：{1} ｜ {2}', gray_v[0], black_v[0], clip_v[0]), worst)
     return gray_v, black_v, clip_v, summary
 
 
@@ -621,11 +1148,11 @@ def zone_light_dark(ire, lo, hi):
     偏离 ≤5 IRE 橙色提示，>5 红色警示。"""
     if ire < lo:
         d = lo - ire
-        return f"偏暗 −{d:.1f}", (ORANGE if d <= 5 else WARN_RED)
+        return t('偏暗 −{0:.1f}', d), (ORANGE if d <= 5 else WARN_RED)
     if ire > hi:
         d = ire - hi
-        return f"偏亮 +{d:.1f}", (ORANGE if d <= 5 else WARN_RED)
-    return "正常", OK_GREEN
+        return t('偏亮 +{0:.1f}', d), (ORANGE if d <= 5 else WARN_RED)
+    return t('正常'), OK_GREEN
 
 
 def build_view_data(disp_img, ana_img, profile):
@@ -648,6 +1175,7 @@ def build_view_data(disp_img, ana_img, profile):
 
 # ============================================================
 # CSV 元数据
+# CSV metadata
 # ============================================================
 class MetadataDB:
     def __init__(self):
@@ -692,17 +1220,18 @@ class MetadataDB:
         if not row:
             return {}
         return {
-            "场": row.get("Scene", ""), "镜": row.get("Shot", ""), "条": row.get("Take", ""),
+            t('场'): row.get("Scene", ""), t('镜'): row.get("Shot", ""), t('条'): row.get("Take", ""),
             "ISO": row.get("EI/ISO (clip)", "") or row.get("EI/ISO (current)", ""),
-            "白平衡": (row.get("WB (clip)", "") or row.get("WB (current)", "")).replace(" K", "K"),
-            "镜头": row.get("Lens Model", ""), "焦段": row.get("Focal Length", ""),
-            "光圈": row.get("T-Stop", ""), "快门": row.get("Shutter Angle", ""),
-            "滤镜": row.get("Lens Filter", ""),
+            t('白平衡'): (row.get("WB (clip)", "") or row.get("WB (current)", "")).replace(" K", "K"),
+            t('镜头'): row.get("Lens Model", ""), t('焦段'): row.get("Focal Length", ""),
+            t('光圈'): row.get("T-Stop", ""), t('快门'): row.get("Shutter Angle", ""),
+            t('滤镜'): row.get("Lens Filter", ""),
         }
 
 
 # ============================================================
 # 达芬奇连接
+# DaVinci Resolve connection
 # ============================================================
 class ResolveBridge:
     def __init__(self):
@@ -716,14 +1245,14 @@ class ResolveBridge:
         with self.lock:
             self.resolve = dvr.scriptapp("Resolve")
             if not self.resolve:
-                raise ConnectionError("无法连接达芬奇")
+                raise ConnectionError(t('无法连接达芬奇'))
             pm = self.resolve.GetProjectManager()
             self.project = pm.GetCurrentProject()
             if not self.project:
-                raise ConnectionError("达芬奇没有打开的项目")
+                raise ConnectionError(t('达芬奇没有打开的项目'))
             self.timeline = self.project.GetCurrentTimeline()
             if not self.timeline:
-                raise ConnectionError("项目没有时间线")
+                raise ConnectionError(t('项目没有时间线'))
 
     def refresh(self):
         try:
@@ -735,7 +1264,7 @@ class ResolveBridge:
                 _dbg(f"refresh proj={proj is not None} tl={tl is not None}")
                 return tl is not None
         except Exception as e:
-            _dbg(f"refresh 异常: {type(e).__name__}: {e}")
+            _dbg(t('refresh 异常: {0}: {1}', type(e).__name__, e))
             return False
 
     def get_playhead_tc(self):
@@ -800,14 +1329,14 @@ class ResolveBridge:
             try:
                 thumb = self.timeline.GetCurrentClipThumbnailImage()
             except Exception as e:
-                _dbg(f"缩略图异常: {type(e).__name__}: {e}")
+                _dbg(t('缩略图异常: {0}: {1}', type(e).__name__, e))
                 return None
         if not thumb:
-            _dbg(f"缩略图为空: {thumb!r}")
+            _dbg(t('缩略图为空: {0!r}', thumb))
         elif isinstance(thumb, dict):
-            _dbg(f"缩略图 keys={list(thumb.keys())} w={thumb.get('width')} h={thumb.get('height')} data_len={len(thumb.get('data') or '')}")
+            _dbg(t('缩略图 keys={0} w={1} h={2} data_len={3}', list(thumb.keys()), thumb.get('width'), thumb.get('height'), len(thumb.get('data') or '')))
         else:
-            _dbg(f"缩略图类型异常: {type(thumb).__name__}")
+            _dbg(t('缩略图类型异常: {0}', type(thumb).__name__))
         if not thumb:
             return self._export_frame_payload()
         try:
@@ -836,18 +1365,18 @@ class ResolveBridge:
                     return None
                 result = self.timeline.ExportFrame(offset)
             if not result:
-                _dbg(f"ExportFrame 空结果 offset={offset}")
+                _dbg(t('ExportFrame 空结果 offset={0}', offset))
                 return None
             data = result.get("data") if isinstance(result, dict) else None
             if not data:
-                _dbg(f"ExportFrame 结果无 data: {type(result).__name__} keys={list(result.keys()) if isinstance(result, dict) else '-'}")
+                _dbg(t('ExportFrame 结果无 data: {0} keys={1}', type(result).__name__, list(result.keys()) if isinstance(result, dict) else '-'))
                 return None
             import io
             img = Image.open(io.BytesIO(base64.b64decode(data))).convert("RGB")
-            _dbg(f"ExportFrame 成功 offset={offset} size={img.size}")
+            _dbg(t('ExportFrame 成功 offset={0} size={1}', offset, img.size))
             return img.tobytes(), img.width, img.height
         except Exception as e:
-            _dbg(f"ExportFrame 异常: {type(e).__name__}: {e}")
+            _dbg(t('ExportFrame 异常: {0}: {1}', type(e).__name__, e))
             return None
 
     def list_timeline_items(self):
@@ -897,6 +1426,7 @@ def frame_to_tc(frame, fps=24.0):
 
 # ============================================================
 # 窗口位置记忆
+# Window position memory
 # ============================================================
 def load_window_state():
     try:
@@ -975,23 +1505,90 @@ def get_frontmost_bundle_id():
 
 
 # ============================================================
-# GUI
+# GUI（界面语言/颜色见上方系统设置）
+# GUI (UI language/appearance: see System Settings above)
 # ============================================================
-# 达芬奇风格配色
-BG = "#232323"
-BG2 = "#2e2e2e"
-BG3 = "#383838"
-BORDER = "#3c3c3c"
-FG = "#d4d4d4"
-FG_DIM = "#9a9a9a"
-ACCENT = "#e64b3d"
-OK_GREEN = "#5cb85c"
-WARN_RED = "#e06060"
-ORANGE = "#d09040"
+# 配色：暗色（达芬奇风格，原外观）/ 明亮 两套，系统设置里切换（重启生效）
+# Palettes: dark (DaVinci-style, original look) / light, switched in
+# System Settings (takes effect on restart). 语义色（判定绿/红/橙）两套
+# 各自调对比度，含义不变。Semantic verdict colours keep their meaning.
+PALETTES = {
+    "dark": {
+        "BG": "#232323", "BG2": "#2e2e2e", "BG3": "#383838",
+        "BORDER": "#3c3c3c", "FG": "#d4d4d4", "FG_DIM": "#9a9a9a",
+        "FG_STRONG": "#e8e8e8", "FG_FAINT": "#777777",
+        "BG_HOVER": "#484848", "BG_PRESSED": "#2a2a2a",
+        "CANVAS_BG": "#101010", "HIST_BAR": "#7a7a7a",
+        "ACCENT": "#e64b3d", "OK_GREEN": "#5cb85c",
+        "WARN_RED": "#e06060", "ORANGE": "#d09040",
+    },
+    "light": {
+        "BG": "#f5f5f7", "BG2": "#ffffff", "BG3": "#e9e9ed",
+        "BORDER": "#d1d1d6", "FG": "#1d1d1f", "FG_DIM": "#6e6e73",
+        "FG_STRONG": "#000000", "FG_FAINT": "#8e8e93",
+        "BG_HOVER": "#dedee4", "BG_PRESSED": "#d1d1d6",
+        "CANVAS_BG": "#e5e5ea", "HIST_BAR": "#8e8e93",
+        "ACCENT": "#d63a2c", "OK_GREEN": "#2e7d32",
+        "WARN_RED": "#c62828", "ORANGE": "#b26a00",
+    },
+}
+# 当前配色全局（apply_gui_settings 在建界面前按设置赋值；默认暗色原外观）
+# Active palette globals, assigned by apply_gui_settings before the UI
+# is built; dark (original look) until then.
+BG = PALETTES["dark"]["BG"]
+BG2 = PALETTES["dark"]["BG2"]
+BG3 = PALETTES["dark"]["BG3"]
+BORDER = PALETTES["dark"]["BORDER"]
+FG = PALETTES["dark"]["FG"]
+FG_DIM = PALETTES["dark"]["FG_DIM"]
+FG_STRONG = PALETTES["dark"]["FG_STRONG"]
+FG_FAINT = PALETTES["dark"]["FG_FAINT"]
+BG_HOVER = PALETTES["dark"]["BG_HOVER"]
+BG_PRESSED = PALETTES["dark"]["BG_PRESSED"]
+CANVAS_BG = PALETTES["dark"]["CANVAS_BG"]
+HIST_BAR = PALETTES["dark"]["HIST_BAR"]
+ACCENT = PALETTES["dark"]["ACCENT"]
+OK_GREEN = PALETTES["dark"]["OK_GREEN"]
+WARN_RED = PALETTES["dark"]["WARN_RED"]
+ORANGE = PALETTES["dark"]["ORANGE"]
 
 
-def setup_dark_theme(root):
-    """达芬奇风格深色主题：黑灰底、灰白字"""
+def apply_gui_settings(settings=None):
+    """应用系统设置（语言+颜色）到本进程：刷新模块级文案与配色全局。
+    必须在建界面前调用；运行中改设置只写配置、重启后由这里生效。
+    Apply settings (language + appearance) to this process: refresh
+    module-level text and palette globals. Call before building the UI;
+    changing settings at runtime only writes config until restart."""
+    global _LANG, _APPEARANCE, _RESOLVED_APPEARANCE, APP_TITLE, REF_INFO
+    if settings is None:
+        settings = load_gui_settings()
+    _SETTINGS.update(settings)
+    _LANG = settings.get("language") if settings.get("language") in GUI_LANGUAGES else "zh"
+    _APPEARANCE = (settings.get("appearance")
+                   if settings.get("appearance") in GUI_APPEARANCES else "auto")
+    _RESOLVED_APPEARANCE = resolve_appearance(_APPEARANCE)
+    globals().update(PALETTES[_RESOLVED_APPEARANCE])
+    APP_TITLE = t('J-DIT Analyzer v{0} — DIT 分区分析', VERSION)
+    REF_INFO = t("ref_info")
+    for key, (name, src, note) in _PROFILE_TEXT_ZH.items():
+        PROFILES[key]["name"] = t(name)
+        PROFILES[key]["src"] = t(src)
+        PROFILES[key]["note"] = t(note)
+    for key, name in _ZONE_TEXT_ZH.items():
+        ZONE_TARGETS[key]["name"] = t(name)
+    for key, name in _ZONE_SHORT_ZH.items():
+        ZONE_SHORT[key] = t(name)
+    # DISPLAY_CURVES 的 src 是中文模板，detect_display_profile 返回时 t() 翻译
+    cls = globals().get("DITApp")
+    if cls is not None:
+        cls.LAYOUTS = [(key, t(name)) for key, name in _LAYOUT_TEXT_ZH]
+    return {"language": _LANG, "appearance": _APPEARANCE,
+            "resolved_appearance": _RESOLVED_APPEARANCE}
+
+
+def setup_theme(root):
+    """按当前配色（暗色达芬奇风格 / 明亮）设置 ttk 主题。
+    Apply the active palette (dark DaVinci-style / light) to ttk."""
     root.configure(bg=BG)
     style = ttk.Style(root)
     try:
@@ -1010,8 +1607,8 @@ def setup_dark_theme(root):
                     bordercolor=BORDER, lightcolor=BG3, darkcolor=BORDER,
                     padding=(8, 3))
     style.map("TButton",
-              background=[("active", "#484848"), ("pressed", "#2a2a2a")],
-              foreground=[("active", "#ffffff")])
+              background=[("active", BG_HOVER), ("pressed", BG_PRESSED)],
+              foreground=[("active", FG_STRONG)])
     style.configure("TCheckbutton", background=BG, foreground=FG)
     style.map("TCheckbutton",
               background=[("active", BG)],
@@ -1024,27 +1621,41 @@ def setup_dark_theme(root):
     style.configure("TCombobox", fieldbackground=BG2, background=BG3,
                     foreground=FG, bordercolor=BORDER, lightcolor=BG2,
                     darkcolor=BORDER, arrowcolor=FG, selectbackground=BG3,
-                    selectforeground="#ffffff", padding=(6, 2))
+                    selectforeground=FG_STRONG, padding=(6, 2))
     style.map("TCombobox",
               fieldbackground=[("readonly", BG2)],
               background=[("active", BG3)],
-              foreground=[("active", "#ffffff")])
+              foreground=[("active", FG_STRONG)])
     style.configure("TSeparator", background=BORDER)
     root.option_add("*Font", ("PingFang SC", 12))
 
 
+setup_dark_theme = setup_theme   # 旧名兼容 / legacy alias
+
+
+_LAYOUT_TEXT_ZH = [
+    ("grid", '2×2 等大'),
+    ("leftbig", '源图左大 · 右列三小'),
+    ("rightbig", '源图右大 · 左列三小'),
+    ("topbig", '源图上大 · 下排三小'),
+    ("bottombig", '源图下大 · 上排三小'),
+]
+
+
 class DITApp:
     LAYOUTS = [
-        ("grid", "2×2 等大"),
-        ("leftbig", "源图左大 · 右列三小"),
-        ("rightbig", "源图右大 · 左列三小"),
-        ("topbig", "源图上大 · 下排三小"),
-        ("bottombig", "源图下大 · 上排三小"),
+        ("grid", t('2×2 等大')),
+        ("leftbig", t('源图左大 · 右列三小')),
+        ("rightbig", t('源图右大 · 左列三小')),
+        ("topbig", t('源图上大 · 下排三小')),
+        ("bottombig", t('源图下大 · 上排三小')),
     ]
     POLL_MS = 300
     UI_TICK_MS = 120
 
-    def __init__(self, root):
+    def __init__(self, root, settings=None):
+        # 系统设置（语言/颜色）在建界面前应用；运行中改设置重启后生效
+        apply_gui_settings(settings)
         self.root = root
         self.root.title(APP_TITLE)
         # 注意：不在此处设置窗口尺寸——由 run_gui 按状态文件恢复
@@ -1089,9 +1700,9 @@ class DITApp:
 
         try:
             self.bridge = ResolveBridge()
-            self.status("已连接达芬奇")
+            self.status(t('已连接达芬奇'))
         except Exception as e:
-            messagebox.showerror("连接失败", f"无法连接达芬奇：{e}\n\n请确认达芬奇已打开且有项目。")
+            messagebox.showerror(t('连接失败'), t('无法连接达芬奇：{0}\n\n请确认达芬奇已打开且有项目。', e))
             raise
 
         # 显示域匹配项目色彩科学（启动时检测一次）
@@ -1107,33 +1718,33 @@ class DITApp:
 
     # ---------------- UI ----------------
     def _build_ui(self):
-        setup_dark_theme(self.root)
+        setup_theme(self.root)
         mono = ("Menlo", 11)
 
         info = ttk.Frame(self.root, padding=(10, 5))
         info.pack(side="top", fill="x")
-        self.lbl_clip = tk.Label(info, text="当前片段：—", bg=BG, fg="#e8e8e8",
+        self.lbl_clip = tk.Label(info, text=t('当前片段：—'), bg=BG, fg=FG_STRONG,
                                  font=("PingFang SC", 13, "bold"), anchor="w")
         self.lbl_clip.pack(fill="x")
-        self.lbl_meta = tk.Label(info, text="元数据：等待播放头…", bg=BG, fg=FG_DIM,
+        self.lbl_meta = tk.Label(info, text=t('元数据：等待播放头…'), bg=BG, fg=FG_DIM,
                                  anchor="w", justify="left")
         self.lbl_meta.pack(fill="x")
 
         # 曝光 / 暗部评价面板（取代原 RGB 波形区；构建后 pack 到底部）
-        evalf = ttk.LabelFrame(self.root, text=" 曝光 / 暗部评价 ", padding=(8, 2))
+        evalf = ttk.LabelFrame(self.root, text=t(' 曝光 / 暗部评价 '), padding=(8, 2))
         self.eval_frame = evalf
 
         left = tk.Frame(evalf, bg=BG)
         left.pack(side="left", fill="both", expand=True)
-        self.lbl_summary = tk.Label(left, text="综合判定：等待画面…", bg=BG, fg=FG_DIM,
+        self.lbl_summary = tk.Label(left, text=t('综合判定：等待画面…'), bg=BG, fg=FG_DIM,
                                     font=("PingFang SC", 12, "bold"), anchor="w")
         self.lbl_summary.grid(row=0, column=0, columnspan=5, sticky="w", pady=(0, 2))
-        for ci, htxt in enumerate(["指标", "官方参考", "画面实测", "偏差", "判定"]):
+        for ci, htxt in enumerate([t('指标'), t('官方参考'), t('画面实测'), t('偏差'), t('判定')]):
             tk.Label(left, text=htxt, bg=BG, fg=FG_DIM,
                      font=("PingFang SC", 10)).grid(row=1, column=ci, sticky="w", padx=(0, 16))
         # 数据行：[官方参考, 画面实测, 偏差, 判定]
         self.eval_cells = {}
-        rows = [("gray", "18% 中灰（曝光）"), ("black", "黑位（暗部基准）"), ("clip", "高光 / 暗部截断")]
+        rows = [("gray", t('18% 中灰（曝光）')), ("black", t('黑位（暗部基准）')), ("clip", t('高光 / 暗部截断'))]
         for ri, (key, label) in enumerate(rows, start=2):
             tk.Label(left, text=label, bg=BG, fg=FG,
                      font=("PingFang SC", 11)).grid(row=ri, column=0, sticky="w", padx=(0, 16))
@@ -1144,22 +1755,21 @@ class DITApp:
                 cells.append(c)
             self.eval_cells[key] = cells
         self.lbl_evalnote = tk.Label(
-            left, text="实测：中灰 = 亮度中位值 P50 · 黑位 = 最暗 1% 基准 P1；"
-                       "EV 按官方曲线精确解码换算；阈值为工程惯例",
-            bg=BG, fg="#777", font=("PingFang SC", 9), anchor="w")
+            left, text=t('实测：中灰 = 亮度中位值 P50 · 黑位 = 最暗 1% 基准 P1；EV 按官方曲线精确解码换算；阈值为工程惯例'),
+            bg=BG, fg=FG_FAINT, font=("PingFang SC", 9), anchor="w")
         self.lbl_evalnote.grid(row=5, column=0, columnspan=5, sticky="w")
 
-        self.canvas_hist = tk.Canvas(evalf, width=330, height=124, bg="#101010",
+        self.canvas_hist = tk.Canvas(evalf, width=330, height=124, bg=CANVAS_BG,
                                      highlightthickness=0)
         self.canvas_hist.pack(side="right", fill="y", padx=(10, 0), pady=(0, 2))
 
         bar = ttk.Frame(self.root, padding=(10, 4))
         bar.pack(side="bottom", fill="x", pady=(4, 2))
-        ttk.Checkbutton(bar, text="跟随播放头", variable=self.poll_enabled).pack(side="left")
-        ttk.Checkbutton(bar, text="分析跟随调色", variable=self.follow_grade,
+        ttk.Checkbutton(bar, text=t('跟随播放头'), variable=self.poll_enabled).pack(side="left")
+        ttk.Checkbutton(bar, text=t('分析跟随调色'), variable=self.follow_grade,
                         command=self._on_source_mode_change).pack(side="left", padx=(14, 0))
-        ttk.Checkbutton(bar, text="新帧自动适应", variable=self.auto_fit).pack(side="left", padx=(14, 0))
-        ttk.Label(bar, text="分析域：").pack(side="left", padx=(14, 0))
+        ttk.Checkbutton(bar, text=t('新帧自动适应'), variable=self.auto_fit).pack(side="left", padx=(14, 0))
+        ttk.Label(bar, text=t('分析域：')).pack(side="left", padx=(14, 0))
         self.domain_combo = ttk.Combobox(
             bar, state="readonly", width=26,
             values=[PROFILES[k]["name"] for k in DOMAIN_KEYS],
@@ -1167,7 +1777,7 @@ class DITApp:
         self.domain_combo.set(PROFILES[self.domain_var.get()]["name"])
         self.domain_combo.pack(side="left")
         self.domain_combo.bind("<<ComboboxSelected>>", self._on_combo_change)
-        ttk.Label(bar, text="布局：").pack(side="left", padx=(14, 0))
+        ttk.Label(bar, text=t('布局：')).pack(side="left", padx=(14, 0))
         self.layout_combo = ttk.Combobox(
             bar, state="readonly", width=16,
             values=[name for _, name in self.LAYOUTS],
@@ -1176,16 +1786,18 @@ class DITApp:
         self.layout_combo.pack(side="left")
         self.layout_combo.bind("<<ComboboxSelected>>", self._on_layout_change)
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=10)
-        ttk.Label(bar, text="缩放：").pack(side="left")
+        ttk.Label(bar, text=t('缩放：')).pack(side="left")
         ttk.Button(bar, text="−", width=3, command=lambda: self._zoom_center(1 / 1.25)).pack(side="left", padx=1)
         ttk.Button(bar, text="＋", width=3, command=lambda: self._zoom_center(1.25)).pack(side="left", padx=1)
         ttk.Button(bar, text="1:1", width=5, command=lambda: self._set_zoom(1.0)).pack(side="left", padx=1)
-        ttk.Button(bar, text="适应", width=5,
+        ttk.Button(bar, text=t('适应'), width=5,
                    command=lambda: (self.auto_fit.set(True), self._fit_all())).pack(side="left", padx=1)
         self.lbl_zoom = tk.Label(bar, text="—", bg=BG, fg=FG_DIM, font=mono)
         self.lbl_zoom.pack(side="left", padx=(10, 0))
-        ttk.Button(bar, text="参考标准", command=self._show_ref_info).pack(side="right")
-        self.lbl_status = tk.Label(bar, text="就绪", bg=BG, fg=FG_DIM,
+        ttk.Button(bar, text=t('参考标准'), command=self._show_ref_info).pack(side="right")
+        ttk.Button(bar, text=t('系统设置'),
+                   command=self._show_settings).pack(side="right", padx=(0, 6))
+        self.lbl_status = tk.Label(bar, text=t('就绪'), bg=BG, fg=FG_DIM,
                                    font=("PingFang SC", 10))
         self.lbl_status.pack(side="right", padx=10)
 
@@ -1214,18 +1826,18 @@ class DITApp:
             # 请求尺寸设小：画布实际大小由网格权重拉伸决定。
             # 若用 Tk 默认请求(283×198)，三行布局的最小总高会超出窗口，
             # 把底部评价面板/工具栏挤出屏幕外
-            cv = tk.Canvas(lf, bg="#101010", highlightthickness=0, cursor="fleur",
+            cv = tk.Canvas(lf, bg=CANVAS_BG, highlightthickness=0, cursor="fleur",
                            width=10, height=10)
             cv.pack(fill="both", expand=True)
             return lf, cap, cv
 
-        lf_main, self.cap_main, self.canvas_main = make_lf(" 主视图 ")
+        lf_main, self.cap_main, self.canvas_main = make_lf(t(' 主视图 '))
         self._lf_main = lf_main
         self.zone_canvases = {}
         self.zone_captions = {}
         self._zone_lfs = {}
         for zone in ZONE_ORDER:
-            lf, cap, cv = make_lf(f" {ZONE_SHORT[zone]}区域 ")
+            lf, cap, cv = make_lf(t(' {0}区域 ', ZONE_SHORT[zone]))
             self._zone_lfs[zone] = lf
             self.zone_canvases[zone] = cv
             self.zone_captions[zone] = cap
@@ -1317,11 +1929,17 @@ class DITApp:
                 self.layout_var.set(key)
                 break
         self._apply_layout()
-        self.status(f"布局：{sel}")
+        self.status(t('布局：{0}', sel))
+
+    def _show_settings(self):
+        """系统设置弹窗：语言/颜色选择，保存后重启生效。
+        System-settings dialog; saving applies on restart."""
+        return open_gui_settings_dialog(
+            self.root, {"bg": BG, "fg": FG, "dim": FG_DIM, "card": BG2})
 
     def _show_ref_info(self):
         top = tk.Toplevel(self.root)
-        top.title("参考标准与数据来源")
+        top.title(t('参考标准与数据来源'))
         top.geometry("680x660")
         top.configure(bg=BG)
         top.transient(self.root)
@@ -1334,18 +1952,14 @@ class DITApp:
         try:
             cs = self.bridge.get_color_science() if self.bridge else {}
             dp = detect_display_profile(cs)
-            head = (f"【当前项目色彩科学（实时检测）】\n"
-                    f"• 色彩科学模式：{cs.get('mode') or '未知'}\n"
-                    f"• 输出色彩空间：{dp['detected']}\n"
-                    f"• 显示域参考：{dp['label']}，18% 灰 = {dp['gray'] * 100:.1f} IRE"
-                    f"（{dp['src']}）\n"
+            head = (t('【当前项目色彩科学（实时检测）】\n• 色彩科学模式：{0}\n• 输出色彩空间：{1}\n• 显示域参考：{2}，18% 灰 = {3:.1f} IRE（{4}）\n', cs.get('mode') or t('未知'), dp['detected'], dp['label'], dp['gray'] * 100, dp['src'])
                     + (f"• ⚠ {dp['warning']}\n" if dp["warning"] else "")
                     + "\n")
         except Exception:
             head = ""
         txt.insert("1.0", head + REF_INFO)
         txt.config(state="disabled")
-        ttk.Button(top, text="关闭", command=top.destroy).pack(pady=8)
+        ttk.Button(top, text=t('关闭'), command=top.destroy).pack(pady=8)
 
     # ---------------- 变换（四视图同步） ----------------
     def _schedule_render(self):
@@ -1522,7 +2136,7 @@ class DITApp:
     # ---------------- 后台 ----------------
     def _poll_loop(self):
         """轮询达芬奇：播放头 / 片段 / 画面内容（哈希）任一变化 → 重新分析"""
-        _dbg("轮询线程启动")
+        _dbg(t('轮询线程启动'))
         while True:
             try:
                 if self.poll_enabled.get() and self.bridge:
@@ -1531,7 +2145,7 @@ class DITApp:
                         continue
                     tc = self.bridge.get_playhead_tc()
                     clip_name = self.bridge.get_current_clip_name()
-                    _dbg(f"轮询 tc={tc!r} clip={clip_name!r} follow_grade={self.follow_grade.get()}")
+                    _dbg(t('轮询 tc={0!r} clip={1!r} follow_grade={2}', tc, clip_name, self.follow_grade.get()))
                     changed = (tc != self.last_tc) or (clip_name != self._last_clip_name)
                     if clip_name != self._last_clip_name:
                         # 切片段（可能也切了时间线/项目）→ 项目色彩科学待刷新
@@ -1552,7 +2166,7 @@ class DITApp:
                             self._last_hash = new_hash
                         self._spawn_analysis(tc, clip_name, payload)
             except Exception as e:
-                _dbg(f"轮询异常: {type(e).__name__}: {e}")
+                _dbg(t('轮询异常: {0}: {1}', type(e).__name__, e))
                 pass
             time.sleep(self.POLL_MS / 1000.0)
 
@@ -1645,19 +2259,19 @@ class DITApp:
             # 显示用图：优先源文件原图（画质），不可读 → 渲染图
             disp_img = src_img if src_img is not None else rendered
             if disp_img is None:
-                self.result_q.put({"error": "无法获取画面（播放头可能不在片段上）"})
+                self.result_q.put({"error": t('无法获取画面（播放头可能不在片段上）')})
                 return
             if ana_img is None:
                 ana_img = disp_img
 
             if src_img is not None and follow:
-                src_note = "画面：源文件原图 · 分析：达芬奇渲染（跟随调色）"
+                src_note = t('画面：源文件原图 · 分析：达芬奇渲染（跟随调色）')
             elif src_img is not None:
-                src_note = "画面与分析：源文件原图（不跟随调色）"
+                src_note = t('画面与分析：源文件原图（不跟随调色）')
             elif rendered is not None:
-                src_note = "达芬奇渲染图（源文件不可读）"
+                src_note = t('达芬奇渲染图（源文件不可读）')
             else:
-                src_note = "源文件原图"
+                src_note = t('源文件原图')
 
             profile = PROFILES[self.domain_var.get()]
             view = build_view_data(disp_img, ana_img, profile)
@@ -1702,7 +2316,7 @@ class DITApp:
                 pass
             if latest is not None:
                 if "error" in latest:
-                    self.status(f"分析出错: {latest['error']}")
+                    self.status(t('分析出错: {0}', latest['error']))
                 elif "_dseq" in latest and latest["_dseq"] < getattr(self, "_domain_seq", 0):
                     pass   # 陈旧的域切换结果（用户已切到别的域）→ 丢弃；普通帧结果不受影响
                 else:
@@ -1729,39 +2343,37 @@ class DITApp:
             if maker == "ARRI":
                 suggest = "ALEXA 35 → LogC4 / Classic·Mini·Amira → LogC3"
             else:
-                suggest = f"Log 原始素材选 {dom_name}"
+                suggest = t('Log 原始素材选 {0}', dom_name)
             if data["profile_key"] == dom:
-                cam_txt = f"机型：{maker}（{dom_name} ✓）"
+                cam_txt = t('机型：{0}（{1} ✓）', maker, dom_name)
             else:
-                cam_txt = f"机型：{maker}（建议：{suggest}；当前 {cur_name}）"
+                cam_txt = t('机型：{0}（建议：{1}；当前 {2}）', maker, suggest, cur_name)
         else:
-            cam_txt = "机型：未识别（显示域适用于已 bake LUT 的素材）"
+            cam_txt = t('机型：未识别（显示域适用于已 bake LUT 的素材）')
         self.lbl_clip.config(
-            text=f"当前片段：{data['name']}   |   播放头 {data['tc']}   |   {cam_txt}   |   图源：{data['src_note']}")
+            text=t('当前片段：{0}   |   播放头 {1}   |   {2}   |   图源：{3}', data['name'], data['tc'], cam_txt, data['src_note']))
         if meta:
             parts = [f"{k} {v}" for k, v in meta.items() if v not in ("", None)]
-            self.lbl_meta.config(text="片场元数据（CSV）：" + "  |  ".join(parts))
+            self.lbl_meta.config(text=t('片场元数据（CSV）：') + "  |  ".join(parts))
         else:
-            self.lbl_meta.config(text="片场元数据：CSV 中未找到此素材")
+            self.lbl_meta.config(text=t('片场元数据：CSV 中未找到此素材'))
 
         self.view_imgs = {"main": data["main"], **data["zones"]}
         img = data["main"]
         self.cap_main.config(
-            text=f"图源：{data['src_note']} · {img.width}×{img.height} · 域：{profile['name']}")
+            text=t('图源：{0} · {1}×{2} · 域：{3}', data['src_note'], img.width, img.height, profile['name']))
 
         for zone in ZONE_ORDER:
             r = data["results"].get(zone)
             cap = self.zone_captions[zone]
-            t = ZONE_TARGETS[zone]
+            zt = ZONE_TARGETS[zone]
             if not r:
-                cap.config(text=f"{t['name']}：画面中无此区域", fg=FG_DIM)
+                cap.config(text=t('{0}：画面中无此区域', zt['name']), fg=FG_DIM)
                 continue
-            ire_ok = t["ire"][0] <= r["ire"] <= t["ire"][1]
-            diff_ok = r["diff"] <= t["diff_limit"]
-            ld_txt, _ld_col = zone_light_dark(r["ire"], *t["ire"])
-            cap.config(text=(f"{t['name']}  IRE {r['ire']:.1f}%{'✓' if ire_ok else '⚠'}"
-                             f"  偏差 {r['diff']:.1f}%{'✓' if diff_ok else '⚠'} {r['cast']}"
-                             f"  占比 {r['pct']:.0f}%  亮暗：{ld_txt}"),
+            ire_ok = zt["ire"][0] <= r["ire"] <= zt["ire"][1]
+            diff_ok = r["diff"] <= zt["diff_limit"]
+            ld_txt, _ld_col = zone_light_dark(r["ire"], *zt["ire"])
+            cap.config(text=(t('{0}  IRE {1:.1f}%{2}  偏差 {3:.1f}%{4} {5}  占比 {6:.0f}%  亮暗：{7}', zt['name'], r['ire'], '✓' if ire_ok else '⚠', r['diff'], '✓' if diff_ok else '⚠', r['cast'], r['pct'], ld_txt)),
                        fg=OK_GREEN if (ire_ok and diff_ok) else WARN_RED)
 
         # 曝光 / 暗部评价面板 + 直方图
@@ -1772,14 +2384,14 @@ class DITApp:
         else:
             self._render_all()
 
-        self.status(f"已分析 {data['tc']}（{profile['name']}）")
+        self.status(t('已分析 {0}（{1}）', data['tc'], profile['name']))
 
     # ---------------- 曝光 / 暗部评价 ----------------
     def _update_eval(self, data):
         profile = PROFILES[data["profile_key"]]
         m = data["ev"]
         self.eval_frame.config(
-            text=f" 曝光 / 暗部评价 · 域：{profile['name']}（参考：{profile['src']}） ")
+            text=t(' 曝光 / 暗部评价 · 域：{0}（参考：{1}） ', profile['name'], profile['src']))
 
         def fmt_code(v):
             return f"{v:.4f}（{round(v * 1023)}/1023）"
@@ -1799,30 +2411,29 @@ class DITApp:
             meas = f"{m['p01']:.4f}（{round(m['p01'] * 1023)}/1023 · {m['p01'] * 100:.1f} IRE）"
             dev = f"{m['p01'] * 100:+.1f} IRE"
         else:
-            depth = format_ev(m["ev_below_gray_p1"]) if m["ev_below_gray_p1"] is not None else "贴黑"
-            meas = f"{m['p01']:.4f}（{round(m['p01'] * 1023)}/1023 · 灰下{depth}）"
-            dev = f"{m['black_steps']:+.0f} 步（10bit）"
+            depth = format_ev(m["ev_below_gray_p1"]) if m["ev_below_gray_p1"] is not None else t('贴黑')
+            meas = t('{0:.4f}（{1}/1023 · 灰下{2}）', m['p01'], round(m['p01'] * 1023), depth)
+            dev = t('{0:+.0f} 步（10bit）', m['black_steps'])
         c[1].config(text=meas, fg=FG)
         c[2].config(text=dev, fg=FG)
         c[3].config(text=black_v[0], fg=black_v[1])
 
         c = self.eval_cells["clip"]
         c[0].config(text="—", fg=FG_DIM)
-        c[1].config(text=f"高 {m['clip_hi']:.2f}% · 暗 {m['clip_lo']:.2f}%", fg=FG)
+        c[1].config(text=t('高 {0:.2f}% · 暗 {1:.2f}%', m['clip_hi'], m['clip_lo']), fg=FG)
         c[2].config(text="—", fg=FG_DIM)
         c[3].config(text=clip_v[0], fg=clip_v[1])
 
-        self.lbl_summary.config(text=f"综合判定：{summary[0]}", fg=summary[1])
-        note = ("实测：中灰 = 亮度中位值 P50 · 黑位 = 最暗 1% 基准 P1；EV 按官方曲线精确解码；"
-                "统计已剔除时间线黑边；阈值为工程惯例")
+        self.lbl_summary.config(text=t('综合判定：{0}', summary[0]), fg=summary[1])
+        note = (t('实测：中灰 = 亮度中位值 P50 · 黑位 = 最暗 1% 基准 P1；EV 按官方曲线精确解码；统计已剔除时间线黑边；阈值为工程惯例'))
         if data["profile_key"] == "display":
             det = profile.get("detected", "")
             if det:
-                note += f" ｜ 显示域随项目输出：{det}"
+                note += t(' ｜ 显示域随项目输出：{0}', det)
             if profile.get("warning"):
                 note += f" ｜ ⚠ {profile['warning']}"
         if self.follow_grade.get():
-            note += " ｜ 分析图含调色：Log 域仅适用于 Log 直通时间线"
+            note += t(' ｜ 分析图含调色：Log 域仅适用于 Log 直通时间线')
         self.lbl_evalnote.config(text=note)
 
         self._draw_hist(data["hist"], profile, m)
@@ -1843,14 +2454,14 @@ class DITApp:
             if bh > 0.5:
                 c.create_rectangle(i * bw + 0.5, h - bottom_pad - bh,
                                    (i + 1) * bw - 0.5, h - bottom_pad,
-                                   fill="#7a7a7a", outline="")
+                                   fill=HIST_BAR, outline="")
         for v in (profile["gray"], profile["black"]):
             x = min(max(v, 0.0), 1.0) * w
             c.create_line(x, top_pad, x, h - bottom_pad, fill=OK_GREEN, dash=(5, 3))
         for v, dash in ((m["p50"], None), (m["p01"], (2, 3))):
             x = min(max(v, 0.0), 1.0) * w
             c.create_line(x, top_pad, x, h - bottom_pad, fill=ACCENT, dash=dash)
-        c.create_text(5, 3, text="绿▏参考灰·黑   橙▏实测P50·P1", fill=FG_DIM,
+        c.create_text(5, 3, text=t('绿▏参考灰·黑   橙▏实测P50·P1'), fill=FG_DIM,
                       anchor="nw", font=("PingFang SC", 9))
 
     def _on_combo_change(self, _event=None):
@@ -1873,7 +2484,7 @@ class DITApp:
         domain_key = self.domain_var.get()
         profile = PROFILES[domain_key]
         self._domain_seq = getattr(self, "_domain_seq", 0) + 1
-        self.status(f"正在重算 {profile['name']}…")
+        self.status(t('正在重算 {0}…', profile['name']))
         try:
             threading.Thread(target=self._recompute_domain_bg,
                              args=(dict(cache), domain_key, self._domain_seq),
@@ -1905,15 +2516,14 @@ class DITApp:
         p = PROFILES["display"]
         changed = (p.get("label") != dp["label"]) or (p.get("detected") != dp["detected"])
         p["label"] = dp["label"]
-        p["name"] = f"显示域（{dp['label']} · 随项目输出）"
+        p["name"] = t('显示域（{0} · 随项目输出）', dp['label'])
         p["gray"] = dp["gray"]
         p["enc"] = dp["enc"]
         p["dec"] = dp["dec"]
         p["src"] = dp["src"]
         p["detected"] = dp["detected"]
         p["warning"] = dp["warning"]
-        p["note"] = (f"项目输出：{dp['detected']}；18% 灰 = {dp['gray'] * 100:.1f} IRE"
-                     f"（{dp['src']}）")
+        p["note"] = (t('项目输出：{0}；18% 灰 = {1:.1f} IRE（{2}）', dp['detected'], dp['gray'] * 100, dp['src']))
         # 刷新下拉框条目（显示域名称动态变化）
         try:
             self.domain_combo.config(values=[PROFILES[k]["name"] for k in DOMAIN_KEYS])
@@ -1923,8 +2533,7 @@ class DITApp:
             pass
         if changed and announce:
             w = f"（⚠ {dp['warning']}）" if dp["warning"] else ""
-            self.status(f"项目输出检测：{dp['detected']} → 显示域 = {dp['label']}，"
-                        f"18% 灰 {dp['gray'] * 100:.1f} IRE{w}")
+            self.status(t('项目输出检测：{0} → 显示域 = {1}，18% 灰 {2:.1f} IRE{3}', dp['detected'], dp['label'], dp['gray'] * 100, w))
         return changed
 
     def _on_source_mode_change(self):
@@ -1966,23 +2575,23 @@ def is_running():
 
 
 def run_gui():
-    _log(f"J-DIT Analyzer v{VERSION} 子进程启动 (PID {os.getpid()})")
+    apply_gui_settings()
+    _log(t('J-DIT Analyzer v{0} 子进程启动 (PID {1})', VERSION, os.getpid()))
     with open(LOCK_PATH, "w") as f:
         f.write(str(os.getpid()))
     try:
         root = tk.Tk()
-        _log("Tk 主窗口创建成功")
+        _log(t('Tk 主窗口创建成功'))
         # 恢复上次窗口位置与尺寸（按屏幕钳制，防越界/污染数据）
         state = load_window_state()
         x, y, w, h = sane_geometry(state, root)
         root.geometry(f"{w}x{h}+{x}+{y}")
         if isinstance(state, dict) and "w" in state:
-            _log(f"恢复窗口: {w}x{h}+{x}+{y}"
-                 f"（记录 {state.get('w')}x{state.get('h')}+{state.get('x')}+{state.get('y')}，已按屏幕校验）")
+            _log(t('恢复窗口: {0}x{1}+{2}+{3}（记录 {4}x{5}+{6}+{7}，已按屏幕校验）', w, h, x, y, state.get('w'), state.get('h'), state.get('x'), state.get('y')))
         app = DITApp(root)
-        _log("界面构建完成，进入主循环")
+        _log(t('界面构建完成，进入主循环'))
         root.mainloop()
-        _log("窗口已关闭")
+        _log(t('窗口已关闭'))
     except Exception:
         traceback.print_exc()
     finally:
@@ -1996,7 +2605,7 @@ def run_gui():
 def main():
     if os.environ.get("DIT_ANALYZER_CHILD") != "1":
         if is_running():
-            _log("[提示] J-DIT Analyzer v%s 已在运行。" % VERSION)
+            _log(t('[提示] J-DIT Analyzer v{0} 已在运行。', VERSION))
             return
         env = dict(os.environ)
         env["DIT_ANALYZER_CHILD"] = "1"
@@ -2007,7 +2616,7 @@ def main():
                 stdout=logf, stderr=subprocess.STDOUT,
                 cwd=GUI_DIR,
             )
-        _log("[启动] J-DIT Analyzer v%s 窗口已拉起" % VERSION)
+        _log(t('[启动] J-DIT Analyzer v{0} 窗口已拉起', VERSION))
         return
     run_gui()
 

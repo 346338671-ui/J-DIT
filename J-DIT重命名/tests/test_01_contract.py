@@ -1,6 +1,8 @@
 """契约级测试：模块导入不得建 Tk 根窗口 + API_CONTRACT.md 第 3/6 节符号。
 
 文件名以 test_01_ 开头，保证在 GUI 用例之前执行（GUI 用例会创建 Tk 根窗口）。
+Contract-level tests: importing the module must not build a Tk root + API_CONTRACT.md sections
+3/6 symbols. The test_01_ prefix guarantees running before GUI cases (which create Tk roots).
 """
 
 import dataclasses
@@ -20,7 +22,9 @@ class ModuleImportContractTest(unittest.TestCase):
             raise unittest.SkipTest(str(exc))
 
     def test_import_creates_no_tk_root_in_fresh_process(self):
-        """独立子进程里 import J-DIT重命名.py 后不得存在 Tk 根窗口。"""
+        """独立子进程里 import J-DIT重命名.py 后不得存在 Tk 根窗口。
+        After importing the rename module in a separate subprocess, no Tk root may exist.
+        """
         code = textwrap.dedent(
             """
             import importlib.util

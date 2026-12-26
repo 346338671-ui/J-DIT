@@ -3,6 +3,10 @@
 覆盖 1-6 项（大小写改名、两阶段回滚、非法起始数字、非法字符、同批重名预检、
 多目录导入改名）以及第 6 节的 16/18/19/20 项。第 7-15 项的 GUI 行为在
 test_gui_smoke.py 里断言。
+Regression tests: logic-layer asserts for API_CONTRACT.md section 4's 15 intentional behavior
+improvements. Covers items 1-6 (case-only rename, two-phase rollback, invalid start number,
+illegal characters, same-batch duplicate precheck, multi-directory import rename) plus section 6
+items 16/18/19/20. GUI behavior for items 7-15 is asserted in test_gui_smoke.py.
 """
 
 import dataclasses
@@ -32,6 +36,7 @@ class V1LogicBase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     # --- 小工具 ---
+    # --- small helpers ---
     def path(self, name, directory=None):
         return os.path.join(directory or self.tmp, name)
 
@@ -59,6 +64,7 @@ class V1LogicBase(unittest.TestCase):
 
 # ===========================================================================
 # 第 4 节 #1：仅大小写不同的改名
+# Section 4 #1: case-only rename
 # ===========================================================================
 class CaseOnlyRenameTest(V1LogicBase):
     def test_case_only_rename_is_allowed(self):
@@ -104,6 +110,7 @@ class CaseOnlyRenameTest(V1LogicBase):
 
 # ===========================================================================
 # 第 4 节 #2：两阶段执行 + 失败全部回滚
+# Section 4 #2: two-phase execution + full rollback on failure
 # ===========================================================================
 class TwoPhaseRollbackTest(V1LogicBase):
     def _make_plan(self, count=3):
@@ -131,7 +138,7 @@ class TwoPhaseRollbackTest(V1LogicBase):
         planned = self._make_plan(3)
         before = self.snapshot()
         real_rename = os.rename
-        flaky, state = self._flaky_rename(5, real_rename)  # #4 已落最终名，#5 失败
+        flaky, state = self._flaky_rename(5, real_rename)  # #4 已落最终名，#5 失败 / #4 already at final name, #5 fails
 
         with mock.patch("os.rename", side_effect=flaky):
             with self.assertRaises(self.mod.RenameError) as ctx:
@@ -142,6 +149,9 @@ class TwoPhaseRollbackTest(V1LogicBase):
         self.assertEqual(sorted(before), sorted(os.listdir(self.tmp)))
         # 不再断言精确 rename 调用次数：BUG-2 修复后 _rollback 自身改为两阶段
         # （先把内容统一搬到新临时名再逐个搬回），调用次数会随实现变化。
+        # No longer assert exact rename call counts: after the BUG-2 fix, _rollback itself is
+        # two-phase (move contents to fresh temp names, then move each back), so counts vary with
+        # implementation.
         self.assertGreaterEqual(state["calls"], 7)
         for name in os.listdir(self.tmp):
             self.assertFalse(
@@ -170,6 +180,8 @@ class TwoPhaseRollbackTest(V1LogicBase):
                 self.mod.execute_renames(planned)
         message = str(ctx.exception)
         # BUG-2/§6-23：有失败风险时不得声称「已全部回滚」，文案必须如实。
+        # BUG-2/section 6-23: when failure is possible, never claim 'fully rolled back'; wording
+        # must be truthful.
         self.assertIn("批量重命名失败", message)
         self.assertTrue(
             "已恢复全部文件原名" in message or "未能还原" in message,
@@ -216,6 +228,7 @@ class TwoPhaseRollbackTest(V1LogicBase):
         self.assertEqual("BBB", pathlib.Path(self.path("c.txt")).read_text(encoding="utf-8"))
 
     # ---- #19：执行前二次校验 -------------------------------------------
+    # #19: pre-execution second validation
     def test_precheck_missing_source_aborts_without_changes(self):
         planned = self._make_plan(2)
         os.remove(self.path("f0.txt"))
@@ -236,6 +249,7 @@ class TwoPhaseRollbackTest(V1LogicBase):
 
 # ===========================================================================
 # 第 3 节接口语义：generate_preview 长度 == entries；plan 排除未变化文件
+# Section 3 interface semantics: generate_preview length == entries; plan excludes unchanged files
 # ===========================================================================
 class PreviewPlanContractTest(V1LogicBase):
     def test_preview_length_matches_entries_and_plan_excludes_unchanged(self):
@@ -243,6 +257,7 @@ class PreviewPlanContractTest(V1LogicBase):
         self.touch("b.txt", "B")
         entries = self.entries("a.txt", "b.txt")
         # 只有 b.txt 命中插入目标，a.txt 保持原名。
+        # Only b.txt hits the insert target; a.txt keeps its name.
         rule = self.rule(insert_text="I", insert_target="b")
 
         preview = self.mod.generate_preview(entries, rule, 1)
@@ -257,6 +272,7 @@ class PreviewPlanContractTest(V1LogicBase):
 
 # ===========================================================================
 # 第 4 节 #3：起始数字非法输入 → 按 1 处理，不抛异常
+# Section 4 #3: invalid start-number input -> treat as 1, no exception
 # ===========================================================================
 class CounterParsingTest(V1LogicBase):
     def test_parse_counter_matrix(self):
@@ -285,7 +301,7 @@ class CounterParsingTest(V1LogicBase):
     def test_generate_preview_with_invalid_raw_counter_uses_one(self):
         entries = self.entries("a.txt", "b.txt")
         rule = self.rule(prefix="{n}_", count_prefix=True)
-        start = self.mod.parse_counter("这不是数字")  # 不抛异常，得到 1
+        start = self.mod.parse_counter("这不是数字")  # 不抛异常，得到 1 / no exception, gets 1
         self.assertEqual(1, start)
         preview = self.mod.generate_preview(entries, rule, start)
         self.assertEqual(
@@ -298,6 +314,7 @@ class CounterParsingTest(V1LogicBase):
     def test_counter_increments_even_for_unchanged_files(self):
         entries = self.entries("a.txt", "b.txt")
         # 只有 b.txt 命中插入目标 b；a.txt 不变，但也要消耗计数器。
+        # Only b.txt hits insert target b; a.txt unchanged but still consumes the counter.
         rule = self.rule(insert_text="{n}", insert_target="b", count_insert=True)
         preview = self.mod.generate_preview(entries, rule, 7)
         self.assertEqual(
@@ -307,6 +324,7 @@ class CounterParsingTest(V1LogicBase):
 
 # ===========================================================================
 # 第 4 节 #4：目标名含 / : NUL 等非法字符 → 执行前统一校验
+# Section 4 #4: target names with illegal chars (/ : NUL etc.) -> unified pre-execution validation
 # ===========================================================================
 class InvalidTargetNameTest(V1LogicBase):
     def test_validate_target_name_matrix(self):
@@ -362,6 +380,7 @@ class InvalidTargetNameTest(V1LogicBase):
 
 # ===========================================================================
 # 第 4 节 #5：同批目标重名 → 执行前一次列清，磁盘零改动
+# Section 4 #5: same-batch duplicate targets -> listed once before execution, zero disk changes
 # ===========================================================================
 class DuplicateTargetTest(V1LogicBase):
     def _dup_entries(self):
@@ -395,6 +414,7 @@ class DuplicateTargetTest(V1LogicBase):
 
 # ===========================================================================
 # 第 4 节 #6：多目录导入 → 每个文件在自己的目录内改名
+# Section 4 #6: multi-directory import -> each file renamed inside its own directory
 # ===========================================================================
 class MultiDirectoryTest(V1LogicBase):
     def setUp(self):
@@ -414,6 +434,8 @@ class MultiDirectoryTest(V1LogicBase):
 
         # BUG-7：导入目录用 realpath 归一（/var vs /private/var、软链目录），
         # 因此 entry.directory 是 realpath 后的绝对路径。
+        # BUG-7: import directories normalized with realpath (/var vs /private/var, symlinked
+        # dirs), so entry.directory is the post-realpath absolute path.
         real_a = os.path.realpath(os.path.abspath(self.dir_a))
         real_b = os.path.realpath(os.path.abspath(self.dir_b))
         self.assertEqual(
@@ -465,11 +487,12 @@ class MultiDirectoryTest(V1LogicBase):
 
 # ===========================================================================
 # 第 4 节 #20：大小写敏感性只读探测（不落探针文件、带缓存）
+# Section 4 #20: case-sensitivity read-only probe (no probe file written, cached)
 # ===========================================================================
 class CaseSensitivityProbeTest(V1LogicBase):
     def test_probe_matches_volume_semantics_without_writing_files(self):
         before = sorted(os.listdir(self.tmp))
-        expected = S.volume_is_case_insensitive(self.tmp)  # 测试侧自建/删除探针
+        expected = S.volume_is_case_insensitive(self.tmp)  # 测试侧自建/删除探针 / test side creates/deletes its own probe
         actual = self.mod._is_case_insensitive(self.tmp)
         self.assertEqual(expected, actual, msg="v1 大小写敏感性探测结果与卷实际语义不符")
         self.assertEqual(before, sorted(os.listdir(self.tmp)), msg="探测不应留下文件")
@@ -479,9 +502,14 @@ class CaseSensitivityProbeTest(V1LogicBase):
 
 # ===========================================================================
 # 第 6 节 #21（P3 竞态回归）：后台扫描进行中 clear_files 必须作废旧结果
+# Section 6 #21 (P3 race regression): clear_files during a background scan must void the old
+# result
 # ===========================================================================
 class ClearDuringImportRaceTest(V1LogicBase):
-    """导入扫描进行中点「清空」：旧扫描结果不得回填（GUI 层行为，隐藏 Tk 根窗口）。"""
+    """导入扫描进行中点「清空」：旧扫描结果不得回填（GUI 层行为，隐藏 Tk 根窗口）。
+    Clear clicked mid import-scan: old scan results must not backfill (GUI behavior, hidden Tk
+    root).
+    """
 
     def setUp(self):
         super().setUp()
@@ -526,7 +554,10 @@ class ClearDuringImportRaceTest(V1LogicBase):
         return state["ok"]
 
     def _instrument_slow_scan(self):
-        """让后台扫描变慢，并记录「旧结果回到主线程」的完成信号。"""
+        """让后台扫描变慢，并记录「旧结果回到主线程」的完成信号。
+        Slow the background scan and record the 'old result back on main thread' completion
+        signal.
+        """
         real_collect = self._app._collect_entries
         real_finish = self._app._finish_import
         scan_started = threading.Event()
@@ -534,7 +565,7 @@ class ClearDuringImportRaceTest(V1LogicBase):
 
         def slow_collect(paths):
             scan_started.set()
-            time.sleep(0.3)  # 保证主线程能先点「清空」
+            time.sleep(0.3)  # 保证主线程能先点「清空」 / ensure the main thread can click Clear first
             return real_collect(paths)
 
         def spy_finish(entries, error, seq):
@@ -559,6 +590,8 @@ class ClearDuringImportRaceTest(V1LogicBase):
             msg="旧的扫描结果未回到主线程（事件循环超时）",
         )
         # 旧结果被丢弃后，再做几轮事件循环确认不会「延迟回填」。
+        # After the old result is dropped, run several more event loops to confirm no delayed
+        # backfill.
         for _ in range(5):
             self._root.update()
             time.sleep(0.02)
@@ -584,6 +617,7 @@ class ClearDuringImportRaceTest(V1LogicBase):
 
 # ===========================================================================
 # 第二批 reviewer must-fix 回归（BUG-2 / BUG-6 / BUG-7 / BUG-8 / §6-20）
+# Second-round reviewer must-fix regressions (BUG-2 / BUG-6 / BUG-7 / BUG-8 / section 6-20)
 # ===========================================================================
 class ReviewerMustFixLogicTest(V1LogicBase):
     def _contents(self):
@@ -602,6 +636,7 @@ class ReviewerMustFixLogicTest(V1LogicBase):
         self.assertEqual([], leftovers, msg="不应残留临时文件：%r" % leftovers)
 
     # ---- C：互换 + 第三个目标失败 → 回滚必须无损（BUG-2） ----
+    # C: swap + third target fails -> rollback must be lossless (BUG-2)
     def test_rollback_of_swap_plus_third_failure_is_lossless(self):
         self.touch("a.txt", "AAA")
         self.touch("b.txt", "BBB")
@@ -640,6 +675,7 @@ class ReviewerMustFixLogicTest(V1LogicBase):
         self.assertIn("原因：", message)
 
     # ---- F：同一目录两种拼写 realpath 归一 + 重名检测（BUG-7） ----
+    # F: two spellings of one directory realpath-normalized + duplicate detection (BUG-7)
     def test_realpath_normalizes_two_spellings_of_same_directory(self):
         directory = tempfile.mkdtemp(prefix="bnr_alias_", dir=self.tmp)
         self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
@@ -655,6 +691,7 @@ class ReviewerMustFixLogicTest(V1LogicBase):
         self.assertEqual({alias}, {entry.directory for entry in entries})
 
         # 归一后同组，同批重名检测必须生效
+        # Same group after normalization; same-batch duplicate detection must fire.
         rule = self.rule(pos_start="1", pos_end="2", pos_text="same")
         planned, conflicts = self.mod.plan_renames(entries, rule, 1)
         self.assertEqual([], planned)
@@ -662,6 +699,7 @@ class ReviewerMustFixLogicTest(V1LogicBase):
         self.assertEqual({"dup_target"}, {conflict.reason for conflict in conflicts})
 
     # ---- G：断链软链也算目标已存在（BUG-6） ----
+    # G: broken symlink also counts as target-exists (BUG-6)
     def test_broken_symlink_target_counts_as_exists_on_disk(self):
         self.touch("a.txt", "A")
         link = self.path("b.txt")
@@ -679,6 +717,7 @@ class ReviewerMustFixLogicTest(V1LogicBase):
         self.assertEqual(["a.txt", "b.txt"], sorted(os.listdir(self.tmp)))
 
     # ---- H：NUL 目标名触发 ValueError → 包成 RenameError 且全量回滚（BUG-8） ----
+    # H: NUL target name raises ValueError -> wrapped as RenameError with full rollback (BUG-8)
     def test_nul_target_raises_rename_error_and_rolls_back_all(self):
         self.touch("a.txt", "A")
         self.touch("b.txt", "B")
@@ -698,25 +737,33 @@ class ReviewerMustFixLogicTest(V1LogicBase):
         self.assertIn("原因：", message)
 
     # ---- J：_flip_ascii_case 只翻转 ASCII，避免 ß→SS 长度变化（§6-20） ----
+    # J: _flip_ascii_case flips ASCII only, avoiding ß->SS length change (section 6-20)
     def test_flip_ascii_case_only_touches_ascii_letters(self):
         # §6-20 明确「只翻转 ASCII 字母」：Ä/Ö/Ü/ß 等非 ASCII 字符一律原样保留。
+        # Section 6-20 mandates ASCII letters only: non-ASCII like Ä/Ö/Ü/ß kept verbatim.
         self.assertEqual("ßÄA", self.mod._flip_ascii_case("ßÄa"))
         self.assertEqual("AbC", self.mod._flip_ascii_case("aBc"))
         self.assertEqual("12_-.", self.mod._flip_ascii_case("12_-."))
         self.assertEqual("ÄÖÜ", self.mod._flip_ascii_case("ÄÖÜ"))
         self.assertEqual("ß", self.mod._flip_ascii_case("ß"))
         # 反例：str.swapcase() 会把 ß 变成 SS，长度变化会伪造出不存在的候选路径。
+        # Counterexample: str.swapcase() turns ß into SS; the length change would fabricate a
+        # nonexistent candidate path.
         self.assertNotEqual(len(self.mod._flip_ascii_case("ß")), len("ß".swapcase()))
 
 
 # ===========================================================================
 # §6-27：「启用计数」总开关只发生在 GUI 规则快照层，纯函数口径不变
+# Section 6-27: enable-count master switch lives only in the GUI rule-snapshot layer;
+# pure-function basis unchanged
 # ===========================================================================
 class MasterSwitchPureLayerTest(V1LogicBase):
     def test_pure_layer_unchanged_by_master_switch(self):
         """NamingRule 无 enable 字段；纯函数 generate_new_name 仍按 v0 语义工作。
 
         因此 v0 vs v1 的差分测试仍然有效（gating 只在 App._rule() 取快照时发生）。
+        NamingRule has no enable field; pure generate_new_name still follows v0 semantics. So
+        v0-vs-v1 differential tests stay valid (gating happens only when App._rule() snapshots).
         """
         rule = self.mod.NamingRule(prefix="{n}_", count_prefix=True)
         self.assertEqual("5_a.txt", self.mod.generate_new_name("a.txt", 5, rule))
@@ -727,6 +774,8 @@ class MasterSwitchPureLayerTest(V1LogicBase):
             msg="NamingRule 不应包含 enable_count：总开关属于 GUI 层，不进纯逻辑",
         )
         # 未勾「应用计数」时即使是 GUI 层也必须是字面量（纯函数本来如此）
+        # Without apply-count checked, even the GUI layer must keep the literal (the pure function
+        # already does).
         rule_off = self.mod.NamingRule(prefix="{n}_", count_prefix=False)
         self.assertEqual("{n}_a.txt", self.mod.generate_new_name("a.txt", 5, rule_off))
 

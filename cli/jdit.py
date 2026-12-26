@@ -4,6 +4,9 @@
 
 命令注册表 COMMANDS 是单一事实源：capabilities / schema 直接输出它，
 cli/SKILL.md 与它保持一致。规范见 docs/J-DIT-CLI命令清单设计.md。
+J-DIT CLI (P2): one entry point; GUI / MCP / CLI share the same engine. The COMMANDS registry is
+the single source of truth: capabilities / schema output it directly and cli/SKILL.md stays in
+sync. See docs/J-DIT-CLI-Command-Design.en.md.
 """
 import csv
 import hashlib
@@ -27,7 +30,9 @@ BRIDGE = os.path.join(ROOT, "cli", "engine-bridge.js")
 
 
 def rename_py_path():
-    """重命名模块位置：工作副本在项目内，Mac 桌面版是 J-DIT 的同级目录。"""
+    """重命名模块位置：工作副本在项目内，Mac 桌面版是 J-DIT 的同级目录。
+    Rename module location: in-project working copy; the Mac desktop build sits beside J-DIT.
+    """
     env = os.environ.get("JDIT_RENAME_PY")
     candidates = [env] if env else []
     candidates += [
@@ -48,14 +53,646 @@ EXIT_CODES = {
 }
 
 
+
+# ---------------- 双语（i18n）：消息目录 + --lang / JDIT_LANG ----------------
+# 默认中文（zh），--lang en 或环境变量 JDIT_LANG=en 切英文（--lang 优先）。
+# 只改人类可读文本：--json 键名、枚举值、退出码不变。
+# 核心消息走 MESSAGES 目录（msg()）；其余命令的人类可读文本（human/error）
+# 仍以中文模板构造，emit 输出时按 TEXT_EN_PATTERNS 短语目录统一渲染成英文，
+# 保证默认 zh 输出与双语化前逐字一致。
+# Bilingual (i18n): message catalog + --lang / JDIT_LANG. Chinese (zh) by default; --lang en or
+# JDIT_LANG=en switches to English (--lang wins). Only human-readable text changes: --json keys,
+# enum values and exit codes stay. Core messages go through MESSAGES (msg()); other human/error
+# text is still built from Chinese templates and rendered to English at emit time via
+# TEXT_EN_PATTERNS, so default zh output is byte-identical to before.
+
+EXIT_CODES_EN = {'0': 'Success',
+ '1': 'Business anomaly (merge has unmatched rows / verify failed / rename plan has conflicts); '
+      'the list is handed to a human',
+ '2': 'Bad parameters',
+ '3': 'File not found / unsupported format / engine error',
+ '4': 'Conflict needs a human (overwrite refused, plan with conflicts refused, undo target '
+      'occupied, plan tampered)'}
+
+RISK_EN = {'只读': 'read-only',
+ '写新文件': 'writes new file',
+ '改文件': 'modifies files',
+ '写新文件（状态目录）': 'writes new file (state dir)',
+ '服务进程': 'server process',
+ '写新文件（计划文件）': 'writes new file (plan file)',
+ '只读（--out 时写新文件）': 'read-only (writes new file with --out)',
+ '写新文件（状态库）': 'writes new file (state store)',
+ '只读/写新文件': 'read-only / writes new file',
+ '改文件（状态目录）': 'modifies files (state dir)',
+ '改进程状态': 'changes process state'}
+
+PARAM_DESCRIPTION_EN = {'JSON 输出': 'JSON output',
+ '命令名，可多词': 'Command name, may be multiple words',
+ '只看最新一版': 'Show only the newest release',
+ '场记单 CSV/XLSX': 'Script sheet CSV/XLSX',
+ '摄影场记单 CSV/XLSX': 'Camera sheet CSV/XLSX',
+ '合并结果 CSV': 'Merged result CSV',
+ '拍摄日期 YYYY-MM-DD（JD-ID 身份的一部分）': 'Shooting date YYYY-MM-DD (part of the JD-ID identity)',
+ '允许覆盖已有输出': 'Allow overwriting existing output',
+ '输出 CSV': 'Output CSV',
+ '拍摄日期 YYYY-MM-DD': 'Shooting date YYYY-MM-DD',
+ 'Silverstack CSV，可重复或跟多个文件': 'Silverstack CSV; repeatable or followed by multiple files',
+ '输出 XLSX': 'Output XLSX',
+ '源文件夹': 'Source folder',
+ '目标文件夹': 'Target folder',
+ 'hash（默认，大小+SHA-256）或 size（仅大小）': 'hash (default, size + SHA-256) or size (size only)',
+ '可多个；目录按 sorted 取普通文件': 'One or more; directories contribute regular files in sorted order',
+ '规则预设 JSON，字段用 NamingRule 字段名，命令行参数覆盖预设': 'Rule preset JSON using NamingRule field names; '
+                                           'command-line options override the preset',
+ '前缀/后缀，可含 {n}': 'Prefix/suffix, may contain {n}',
+ '插入文字/插入目标/插在目标之后（开关）': 'Insert text / insert target / insert after target (flag)',
+ '替换文字（replace-new 空串即删除）': 'Replace text (empty replace-new deletes)',
+ '位置替换起止与文字': 'Positional replace start/end and text',
+ '计数起始数字': 'Counter start number',
+ '计数应用开关（{n} 在对应位置生效）': 'Counter placement flags ({n} takes effect at the chosen position)',
+ '计划 JSON 输出': 'Plan JSON output',
+ '允许覆盖已有计划': 'Allow overwriting an existing plan',
+ 'rename plan 生成的计划 JSON': 'Plan JSON produced by rename plan',
+ '场记单或摄影单 CSV/XLSX': 'Script or camera sheet CSV/XLSX',
+ 'script 或 camera，缺省自动判断': 'script or camera; auto-detected if omitted',
+ '按列映射预设校验': 'Validate against a column-mapping preset',
+ '预设名': 'Preset name',
+ '场记单列映射 字段=列下标 逗号分隔': 'Script-sheet column map, field=index, comma-separated',
+ '摄影单列映射': 'Camera-sheet column map',
+ '允许覆盖同名预设': 'Allow overwriting a preset with the same name',
+ 'sheets merge 输出的合并 CSV': 'Merged CSV produced by sheets merge',
+ '异常清单 CSV 输出': 'Anomaly list CSV output',
+ 'ISO 阈值（档，默认 2）': 'ISO threshold (stops, default 2)',
+ '色温阈值（K，默认 800）': 'Color-temperature threshold (K, default 800)',
+ '光圈阈值（档，默认 2）': 'Aperture threshold (stops, default 2)',
+ '焦段倍数阈值（默认 2）': 'Focal-length ratio threshold (default 2)',
+ '允许覆盖 --out': 'Allow overwriting --out',
+ 'Silverstack CSV，可多份': 'Silverstack CSVs, one or more',
+ '或合并 CSV': 'Or a merged CSV',
+ '允许覆盖': 'Allow overwriting',
+ '合并 CSV': 'Merged CSV',
+ '不含场记 tags': 'Exclude script tags',
+ '不含摄影备注': 'Exclude camera notes',
+ '同时导出累积检索表 XLSX': 'Also export the accumulated index XLSX',
+ '模糊匹配': 'Fuzzy match',
+ '精确过滤': 'Exact filters',
+ '要扫描的目录': 'Directory to scan',
+ '目录': 'Directory',
+ '清单 JSON 输出': 'Manifest JSON output',
+ '素材目录（清单范围）': 'Media directory (manifest scope)',
+ '哈希算法，缺省 xxh64 无库时 md5': 'Hash algorithm; default xxh64, md5 when xxhash is unavailable',
+ 'in-place（缺省）或 transfer': 'in-place (default) or transfer',
+ '独立清单输出路径，不建历史': 'Standalone manifest output path; no history is built',
+ 'MHL 文件': 'MHL file',
+ '素材目录': 'Media directory',
+ 'compare 的 --json 输出或 result 对象 JSON': 'The --json output of compare, or a result-object JSON',
+ '输出 .csv 或 .xlsx': 'Output .csv or .xlsx',
+ 'PNG/JPG/TIFF 等静帧': 'Still frame (PNG/JPG/TIFF etc.)',
+ 'auto 按文件名识别，缺省 auto': 'auto detects from the filename; default auto',
+ '输出 zip，缺省状态目录 backups/ 下带时间戳': 'Output zip; default is a timestamped file under state-dir '
+                                 'backups/',
+ 'backup create 生成的 zip': 'Zip produced by backup create',
+ '输出路径，缺省 cli/SKILL.md（同时生成 .en.md）': 'Output path; default cli/SKILL.md (the .en.md edition is '
+                                      'generated alongside)',
+ '项目目录（不存在则创建）': 'Project directory (created if missing)',
+ '片名': 'Production title',
+ '已有 jdit-project.json 时允许覆盖清单': 'Allow overwriting the manifest when jdit-project.json already '
+                                 'exists',
+ 'project init 建的项目目录': 'Project directory created by project init',
+ '项目目录，缺省当前项目': 'Project directory; defaults to the current project',
+ '最多列几条，缺省 20': 'Maximum rows to list; default 20',
+ 'jobs list 里的任务 id': 'Job id from jobs list',
+ '任务 id': 'Job id',
+ '静帧目录': 'Stills directory',
+ '报告 .json 或 .xlsx': 'Report .json or .xlsx',
+ '缺省 auto 按文件名识别': 'Default auto, detected from the filename',
+ '含子目录': 'Include subdirectories',
+ '缺省 display（缩略图已含输出变换）；auto 按当前片段名识别': 'Default display (the thumbnail already includes the '
+                                        'output transform); auto detects from the current clip '
+                                        'name'}
+
+LABEL_EN = {'文件': 'File',
+ '目录': 'Directory',
+ '场记单': 'Script sheet',
+ '摄影单': 'Camera sheet',
+ '场记/摄影单': 'Script/camera sheet',
+ '合并 CSV': 'Merged CSV',
+ 'MHL 文件': 'MHL file',
+ '计划文件': 'Plan file',
+ '结果 JSON': 'Result JSON',
+ '规则预设': 'Rule preset',
+ '图片': 'Image',
+ '备份文件': 'Backup file',
+ '素材目录': 'Media directory',
+ '项目目录': 'Project directory',
+ '源目录': 'Source directory',
+ '目标目录': 'Target directory',
+ '静帧目录': 'Stills directory',
+ 'engine 文件': 'engine file',
+ 'MCP server 文件': 'MCP server file',
+ 'xlsx 库': 'xlsx library',
+ '重命名模块文件': 'rename module file',
+ '重命名模块可加载': 'rename module loadable',
+ '达芬奇脚本库（可选）': 'DaVinci Resolve scripting library (optional)'}
+
+USAGE_PLACEHOLDERS_EN = {'<命令>': '<command>',
+ '<场记单>': '<script-sheet>',
+ '<摄影单>': '<camera-sheet>',
+ '<合并.csv>': '<merged.csv>',
+ '<导入.csv>': '<import.csv>',
+ '<检索表.xlsx>': '<index.xlsx>',
+ '<源目录>': '<source-dir>',
+ '<目标目录>': '<target-dir>',
+ '<文件或目录>': '<file-or-dir>',
+ '预设.json': 'preset.json',
+ '[规则参数]': '[rule options]',
+ '<计划.json>': '<plan.json>',
+ '<文件>': '<file>',
+ '<名>': '<name>',
+ '<异常清单.csv>': '<anomalies.csv>',
+ '<OK清单.csv>': '<ok-list.csv>',
+ '<累积检索表.xlsx>': '<accumulated-index.xlsx>',
+ '[关键词]': '[keyword]',
+ '<场>': '<scene>',
+ '<卷>': '<reel>',
+ '<机位>': '<camera>',
+ '<目录>': '<dir>',
+ '<清单.json>': '<manifest.json>',
+ '<文件.mhl>': '<file.mhl>',
+ '<结果.json>': '<result.json>',
+ '<报告.csv|.xlsx>': '<report.csv|.xlsx>',
+ '<图片>': '<image>',
+ '<备份.zip>': '<backup.zip>',
+ '<片名>': '<title>',
+ '<报告.json|.xlsx>': '<report.json|.xlsx>'}
+
+MESSAGES = {'error_prefix': {'zh': '错误：', 'en': 'Error: '},
+ 'unknown_option': {'zh': '未知参数：{name}', 'en': 'Unknown option: {name}'},
+ 'option_missing_value': {'zh': '参数 {name} 缺少值', 'en': 'Option {name} is missing a value'},
+ 'missing_required': {'zh': '缺少必填参数 {name}', 'en': 'Missing required option {name}'},
+ 'not_exist': {'zh': '{label}不存在：{path}', 'en': '{label} does not exist: {path}'},
+ 'output_exists': {'zh': '输出文件已存在，拒绝覆盖（加 --force 才覆盖）：{path}',
+                   'en': 'Output file already exists; refusing to overwrite (add --force to '
+                         'overwrite): {path}'},
+ 'unknown_command': {'zh': '未知命令：{name}\n{usage}', 'en': 'Unknown command: {name}\n{usage}'},
+ 'capabilities_title': {'zh': 'J-DIT CLI {version}（P2）命令一览：',
+                        'en': 'J-DIT CLI {version} (P2) commands:'},
+ 'exit_codes_label': {'zh': '退出码：', 'en': 'Exit codes: '},
+ 'schema_human': {'zh': '{desc}\n用法：{usage}\n风险：{risk}\n参数：\n{params}\n输出：{output}',
+                  'en': '{desc}\n'
+                        'Usage: {usage}\n'
+                        'Risk: {risk}\n'
+                        'Parameters:\n'
+                        '{params}\n'
+                        'Output: {output}'},
+ 'required_mark': {'zh': '（必填）', 'en': ' (required)'},
+ 'none': {'zh': '  （无）', 'en': '  (none)'},
+ 'doctor_all_ok': {'zh': '全部正常。', 'en': 'All good.'},
+ 'doctor_missing': {'zh': '有缺失项，见上方 ✗。', 'en': 'Missing items above (marked ✗).'},
+ 'doctor_error': {'zh': 'doctor 检查有缺失项', 'en': 'doctor found missing items'}}
+
+TEXT_EN_PATTERNS = [('有 (\\d+) 条未匹配、(\\d+) 组 ID 冲突，需人工确认',
+  '\\1 unmatched item(s) and \\2 ID conflict group(s); human confirmation needed'),
+ ('有 (\\d+) 组 ID 冲突，需人工确认', '\\1 ID conflict group(s); human confirmation needed'),
+ ('有 (\\d+) 条未匹配，需人工确认后再导入（不擅自删除或改名）',
+  '\\1 unmatched item(s); confirm by hand before importing (nothing is deleted or renamed '
+  'automatically)'),
+ ('有 (\\d+) 个文件与上一代哈希不符（failed），清单弹给人工',
+  '\\1 file(s) hash-mismatch the previous generation (failed); list handed to a human'),
+ ('有 (\\d+) 张图分析失败，清单见 result\\.failed', '\\1 image(s) failed analysis; see result.failed'),
+ ('复查发现 (\\d+) 处问题，清单见 result', 'Re-check found \\1 problem(s); see result'),
+ ('查到 (\\d+) 处参数突变，清单见 result', 'Found \\1 parameter jump(s); see result'),
+ ('计划有 (\\d+) 个冲突，需人工处理', 'Plan has \\1 conflict(s); human handling needed'),
+ ('计划含 (\\d+) 个冲突，拒绝执行；先处理冲突再重新 plan',
+  'Plan contains \\1 conflict(s); refusing to apply. Resolve the conflicts and re-run plan'),
+ ('场记 (\\d+) 条，摄影 (\\d+) 条，合并 (\\d+) 条，未匹配 (\\d+) 条',
+  'Script \\1, camera \\2, merged \\3, unmatched \\4'),
+ ('Silverstack 导入 CSV 已导出 (\\d+) 行', 'Silverstack import CSV exported, \\1 rows'),
+ ('素材检索表已生成：(\\d+) 份 CSV，(\\d+) 条素材，(\\d+) 组',
+  'Material index generated: \\1 CSV file(s), \\2 clips, \\3 groups'),
+ ('合并 CSV 共 (\\d+) 行，状态分布 (.+?)。未匹配 (\\d+)，缺场镜条/文件名 (\\d+)，重复 (\\d+)，ID冲突 (\\d+) 组',
+  'Merged CSV: \\1 rows, status distribution \\2. Unmatched \\3, missing scene/shot/take/filename '
+  '\\4, duplicates \\5, ID conflicts \\6 group(s)'),
+ ('参数检查：(\\d+) 条带参数记录、(\\d+) 个场次\\+机位组，异常 (\\d+) 处',
+  'Parameter check: \\1 records with parameters, \\2 scene+camera groups, \\3 anomalies'),
+ ('OK 清单已导出 (\\d+) 条（源 (\\d+) 条）', 'OK list exported: \\1 items (from \\2 source rows)'),
+ ('Drylab CSV 已导出 (\\d+) 行', 'Drylab CSV exported, \\1 rows'),
+ ('累积完成：新增 (\\d+) 条，更新 (\\d+) 条，重复跳过 (\\d+) 条，状态库共 (\\d+) 条',
+  'accumulation done: \\1 added, \\2 updated, \\3 duplicates skipped, \\4 total in store'),
+ ('命中 (\\d+) 条（状态库共 (\\d+) 条）', '\\1 hit(s) (\\2 total in store)'),
+ ('状态库共 (\\d+) 条，([\\d.]+) GB', 'State store: \\1 clips, \\2 GB'),
+ ('累积检索表已导出：(\\d+) 条 / (\\d+) 组', 'Accumulated index exported: \\1 clips / \\2 groups'),
+ ('累积检索表已导出：(.+?)（(\\d+) 条 / (\\d+) 组）',
+  'Accumulated index exported: \\1 (\\2 clips / \\3 groups)'),
+ ('校验通过（(.+?)）：(\\d+) 个文件一致', 'Verify passed (\\1): \\2 files match'),
+ ('校验不通过：一致 (\\d+)，缺失 (\\d+)，大小不符 (\\d+)，哈希不符 (\\d+)，目标多出 (\\d+)。差异清单弹给人工，不擅自处理',
+  'Verify failed: \\1 matching, \\2 missing, \\3 size mismatch, \\4 hash mismatch, \\5 extra in '
+  'target. Difference list handed to a human; nothing handled automatically'),
+ ('MHL 核对通过：(\\d+) 个文件一致', 'MHL check passed: \\1 files match'),
+ ('MHL 核对不通过：一致 (\\d+)，缺失 (\\d+)，多出 (\\d+)，大小不符 (\\d+)，哈希不符 (\\d+)，不支持算法 (\\d+)，非法路径 (\\d+)。清单弹给人工',
+  'MHL check failed: \\1 matching, \\2 missing, \\3 extra, \\4 size mismatch, \\5 hash mismatch, '
+  '\\6 unsupported algorithm, \\7 invalid path. List handed to a human'),
+ ('ASC MHL v2\\.0 清单已生成：(.+)\\n(\\d+) 个文件，算法 (.+?)，动作 (.+?)。',
+  'ASC MHL v2.0 manifest created: \\1\\n\\2 files, algorithm \\3, actions \\4.'),
+ ('历史链：(.+?)（第 (\\d+) 代）', 'History chain: \\1 (generation \\2)'),
+ ('跳过符号链接 (\\d+) 个', 'Skipped \\1 symlink(s)'),
+ ('支持 (\\d+) 条曲线', '\\1 supported curves'),
+ ('备份 (\\d+) 个', '\\1 backup(s)'),
+ ('状态备份已生成（(\\d+) 个文件，(\\d+) 字节）', 'State backup created (\\1 files, \\2 bytes)'),
+ ('已恢复 (\\d+) 个状态文件。恢复前状态备份在', 'Restored \\1 state file(s). Pre-restore backup at'),
+ ('计划已生成（未改任何文件）：将改名 (\\d+) 个，冲突 (\\d+) 个，未变化 (\\d+) 个',
+  'Plan generated (no files changed): \\1 to rename, \\2 conflicts, \\3 unchanged'),
+ ('确认无误后执行', 'After confirming, run'),
+ ('已重命名 (\\d+) 个文件。撤销日志：(.+?)（jdit rename undo 可整批撤销）',
+  'Renamed \\1 file(s). Undo log: \\2 (jdit rename undo reverts the batch)'),
+ ('共 (\\d+) 个批次（日志 (.+?)）', '\\1 batch(es) (log \\2)'),
+ ('已撤销批次 (.+?)，还原 (\\d+) 个文件', 'Undid batch \\1, restored \\2 file(s)'),
+ ('任务记录共 (\\d+) 条，显示最近 (\\d+) 条', '\\1 job record(s) total, showing latest \\2'),
+ ('退出码', 'exit code'),
+ ('登记项目 (\\d+) 个', '\\1 registered project(s)'),
+ ('已有 (\\d+) 个日期包', '\\1 existing day package(s)'),
+ ('日期包 (\\d+) 个', '\\1 day package(s)'),
+ ('共 (\\d+) 个日期包', '\\1 day package(s) total'),
+ ('共 (\\d+) 个文件', '\\1 files total'),
+ ('(\\d+) 个文件 SHA-256 已计算', 'SHA-256 computed for \\1 file(s)'),
+ ('(\\d+) 个文件，共 (\\d+) 字节', '\\1 files, \\2 bytes total'),
+ ('(\\d+) 个条目', '\\1 entries'),
+ ('列映射预设已保存', 'Column-mapping preset saved'),
+ ('列映射预设 (\\d+) 个', '\\1 column-mapping preset(s)'),
+ ('批量分析 (\\d+) 张，成功 (\\d+)，失败 (\\d+)。报告', 'Batch analysis: \\1 images, \\2 ok, \\3 failed. Report'),
+ ('SKILL\\.md 与 SKILL\\.en\\.md 已由注册表生成（(\\d+) 条命令）',
+  'SKILL.md and SKILL.en.md generated from the registry (\\1 commands)'),
+ ('SKILL\\.md 已由注册表生成（(\\d+) 条命令，(\\d+) 字节）',
+  'SKILL.md generated from the registry (\\1 commands, \\2 bytes)'),
+ ('校验报告已导出（(.+?)）', 'Verify report exported (\\1)'),
+ ('异常清单已导出', 'Anomaly list exported'),
+ ('清单', 'list'),
+ ('其余 (\\d+) 条见 --json 输出', 'remaining \\1 in --json output'),
+ ('其余 (\\d+) 个见 --json 输出', 'remaining \\1 in --json output'),
+ ('场(\\S*) 镜(\\S*) 条(\\S*) 机位(\\S*) 卷(\\S*)', 'scene \\1 shot \\2 take \\3 camera \\4 reel \\5'),
+ ('场(\\S*) 镜(\\S*) 条(\\S*)', 'scene \\1 shot \\2 take \\3'),
+ ('第(\\d+)行', 'row \\1'),
+ ('ID冲突 (.+?)：(.+?)不一致（(.+?)）', 'ID conflict \\1: \\2 mismatch (\\3)'),
+ ('ID冲突', 'ID conflict'),
+ ('多余参数：(.+?)（CSV 文件请跟在 --csv 后）', 'Extra arguments: \\1 (CSV files go after --csv)'),
+ ('多余参数', 'Extra arguments'),
+ ('未知参数', 'Unknown option'),
+ ('参数 (.+?) 缺少值', 'Option \\1 is missing a value'),
+ ('缺少必填参数', 'Missing required option'),
+ ('输出文件已存在，拒绝覆盖（加 --force 才覆盖）',
+  'Output file already exists; refusing to overwrite (add --force to overwrite)'),
+ ('备份文件已存在，拒绝覆盖', 'Backup file already exists; refusing to overwrite'),
+ ('项目清单已存在，拒绝覆盖（加 --force 才覆盖）',
+  'Project manifest already exists; refusing to overwrite (add --force to overwrite)'),
+ ('清单文件已存在（同秒重复生成？）', 'Manifest file already exists (generated twice within one second?)'),
+ ('找不到 node，engine 命令需要 Node\\.js（见 cli/README\\.md）',
+  'node not found; engine commands need Node.js (see cli/README.md)'),
+ ('找不到 node，mcp serve 需要 Node\\.js', 'node not found; mcp serve needs Node.js'),
+ ('未找到 node，engine 命令与 mcp serve 需要 Node\\.js',
+  'node not found; engine commands and mcp serve need Node.js'),
+ ('engine 无输出', 'engine produced no output'),
+ ('engine 输出不可解析', 'engine output is not parseable'),
+ ('engine 报错', 'engine error'),
+ ('未知错误', 'unknown error'),
+ ('撤销日志格式损坏', 'Undo log is corrupted'),
+ ('更新日志不存在', 'Changelog does not exist'),
+ ('CHANGELOG\\.en\\.md 里没有版本段（## 标题）', 'No release sections (## headings) in CHANGELOG.en.md'),
+ ('CHANGELOG\\.md 里没有版本段（## 标题）', 'No release sections (## headings) in CHANGELOG.md'),
+ ('未知命令：(.+?)（用 jdit capabilities 看全部命令）',
+  'Unknown command: \\1 (see jdit capabilities for all commands)'),
+ ('未知命令', 'Unknown command'),
+ ('MCP server 文件不存在', 'MCP server file does not exist'),
+ ('--date 格式应为 YYYY-MM-DD', '--date must be YYYY-MM-DD'),
+ ('--day 格式应为 YYYY-MM-DD', '--day must be YYYY-MM-DD'),
+ ('--date 必须是 YYYY-MM-DD', '--date must be YYYY-MM-DD'),
+ ('--mode 只能是 hash 或 size', '--mode must be hash or size'),
+ ('--type 只能是 script 或 camera', '--type must be script or camera'),
+ ('--process 只支持 in-place 或 transfer', '--process only supports in-place or transfer'),
+ ('预设名不合法', 'Invalid preset name'),
+ ('列映射预设不存在：(.+?)（用 jdit sheets map list 看已有预设）',
+  'Column-mapping preset does not exist: \\1 (see jdit sheets map list)'),
+ ('列映射预设不是合法 JSON', 'Column-mapping preset is not valid JSON'),
+ ('(.+?) 格式应为 字段=列下标，如 scene=0,shot=1', '\\1 must be field=index, e.g. scene=0,shot=1'),
+ ('(.+?) 未知字段：(.+?)（可用：(.+?)）', '\\1 unknown field: \\2 (available: \\3)'),
+ ('(.+?) 列下标必须是整数', '\\1 column index must be an integer'),
+ ('(.+?) 列下标不能为负', '\\1 column index must not be negative'),
+ ('至少给 --script-map 或 --camera-map 之一', 'Provide at least one of --script-map or --camera-map'),
+ ('合并 CSV 没有数据行，未生成 Drylab CSV', 'Merged CSV has no data rows; Drylab CSV not generated'),
+ ('合并 CSV 没有数据行', 'Merged CSV has no data rows'),
+ ('不是 jdit sheets merge 的合并 CSV，缺列', 'Not a merged CSV from jdit sheets merge; missing columns'),
+ ('(.+?) 要数字', '\\1 must be a number'),
+ ('(.+?) 必须大于 0', '\\1 must be greater than 0'),
+ ('--csv（Silverstack CSV）与 --merged（合并 CSV）二选一',
+  'Choose one of --csv (Silverstack CSV) or --merged (merged CSV)'),
+ ('素材状态库为空（(.+?) 不存在），先 jdit material append',
+  'Material store is empty (\\1 does not exist); run jdit material append first'),
+ ('素材状态库损坏', 'Material store is corrupted'),
+ ('素材状态库格式不对', 'Material store format is wrong'),
+ ('状态库里没有素材行，先 jdit material append',
+  'No material rows in the store; run jdit material append first'),
+ ('状态库里没有素材行，先 material append', 'No material rows in the store; run material append first'),
+ ('关键词最多一个（带空格请加引号）', 'At most one keyword (quote it if it contains spaces)'),
+ ('算法 (.+?) 需要 xxhash 库，本机未安装；请改用 --algo md5 或安装 xxhash',
+  'Algorithm \\1 needs the xxhash library, which is not installed; use --algo md5 or install '
+  'xxhash'),
+ ('不支持的 MHL 算法：(.+?)（可选 (.+?)）', 'Unsupported MHL algorithm: \\1 (options: \\2)'),
+ ('ascmhl_chain\\.xml 不是合法 XML', 'ascmhl_chain.xml is not valid XML'),
+ ('目录里没有可收录文件（空目录或全被忽略），不生成空清单',
+  'No includable files in the directory (empty or all ignored); not creating an empty manifest'),
+ ('MHL 不是合法 XML', 'MHL is not valid XML'),
+ ('MHL 里没有解析出任何 hash 条目', 'No hash entries parsed from the MHL file'),
+ ('结果文件不是合法 JSON', 'Result file is not valid JSON'),
+ ('结果 JSON 里没有 verify compare 的 result（缺 pass 字段）',
+  'Result JSON has no verify compare result (missing pass field)'),
+ ('报告输出只支持 \\.csv 或 \\.xlsx', 'Report output only supports .csv or .xlsx'),
+ ('analyze 需要 (.+?)，当前 python 缺：(.+?)（pip install (.+?) 后重试）',
+  'analyze needs \\1; current Python lacks: \\2 (pip install \\3 and retry)'),
+ ('Analyzer 引擎文件不存在', 'Analyzer engine file does not exist'),
+ ('Analyzer 引擎加载失败', 'Analyzer engine failed to load'),
+ ('用法', 'Usage'),
+ ('不是合法 zip 备份文件', 'Not a valid zip backup file'),
+ ('不是 jdit backup create 生成的备份（缺 manifest）',
+  'Not a backup created by jdit backup create (missing manifest)'),
+ ('备份含不安全路径，拒绝恢复', 'Backup contains an unsafe path; refusing to restore'),
+ ('缺少要重命名的文件或目录', 'No files or directories to rename'),
+ ('规则预设不是合法 JSON', 'Rule preset is not valid JSON'),
+ ('规则预设必须是 JSON 对象', 'Rule preset must be a JSON object'),
+ ('规则预设含未知字段：(.+?)（字段用 NamingRule 字段名）',
+  'Rule preset has unknown fields: \\1 (use NamingRule field names)'),
+ ('--count-start 必须是整数', '--count-start must be an integer'),
+ ('count_start 必须是整数', 'count_start must be an integer'),
+ ('文件或目录不存在', 'File or directory does not exist'),
+ ('没有可重命名的文件（目录为空或只有子目录）', 'No renamable files (directory empty or only subdirectories)'),
+ ('计划文件不是合法 JSON', 'Plan file is not valid JSON'),
+ ('不是 jdit rename plan 生成的计划文件', 'Not a plan file created by jdit rename plan'),
+ ('计划文件已被修改（哈希不符），拒绝执行；请重新 rename plan',
+  'Plan file was modified (hash mismatch); refusing to apply. Re-run rename plan'),
+ ('源文件已不存在，拒绝执行', 'Source file no longer exists; refusing to apply'),
+ ('目标已被占用，拒绝执行', 'Target is already occupied; refusing to apply'),
+ ('重命名执行失败（已回滚）', 'Rename failed (rolled back)'),
+ ('撤销失败：改名后的文件已不存在 (.+?)（日志保留）', 'Undo failed: renamed file no longer exists \\1 (log kept)'),
+ ('撤销失败：旧路径已被外部文件占用，拒绝覆盖 (.+?)（日志保留）',
+  'Undo failed: old path occupied by an external file; refusing to overwrite \\1 (log kept)'),
+ ('撤销执行失败（已回滚，日志保留）', 'Undo failed (rolled back, log kept)'),
+ ('没有可撤销的重命名批次', 'No rename batch to undo'),
+ ('--limit 必须是整数', '--limit must be an integer'),
+ ('--limit 必须大于 0', '--limit must be greater than 0'),
+ ('没有这个任务 id：(.+?)（用 jdit jobs list 看）', 'No such job id: \\1 (see jdit jobs list)'),
+ ('任务 (.+?) 已结束（状态 (.+?)），不能取消', 'Job \\1 already finished (status \\2); cannot cancel'),
+ ('任务 (.+?) 没有可取消的进程', 'Job \\1 has no cancellable process'),
+ ('已取消任务 (.+?)（(.+?)，pid (\\d+)）', 'Cancelled job \\1 (\\2, pid \\3)'),
+ ('取消失败（进程可能已退出）', 'Cancel failed (process may have exited)'),
+ ('被 jobs cancel 取消', 'cancelled by jobs cancel'),
+ ('不是 J-DIT 项目目录（缺 (.+?)，先 jdit project init）',
+  'Not a J-DIT project directory (missing \\1; run jdit project init first)'),
+ ('项目清单损坏', 'Project manifest is corrupted'),
+ ('没有当前项目：先 jdit project open <目录>，或加 --project <目录>',
+  'No current project: run jdit project open <dir> first, or pass --project <dir>'),
+ ('当前项目目录不存在了：(.+?)（重新 project open）',
+  'Current project directory no longer exists: \\1 (run project open again)'),
+ ('项目登记表损坏', 'Project registry is corrupted'),
+ ('日期包不存在：(.+?)（先 jdit day create --date (.+?)）',
+  'Day package does not exist: \\1 (run jdit day create --date \\2 first)'),
+ ('未知 --profile：(.+?)（可用 auto/(.+?)）', 'Unknown --profile: \\1 (available: auto/\\2)'),
+ ('图片打不开（格式不支持或文件损坏）', 'Cannot open image (unsupported format or corrupted file)'),
+ ('批量报告只支持 \\.json 或 \\.xlsx', 'Batch report only supports .json or .xlsx'),
+ ('目录里没有可分析的静帧（(.+?)）', 'No analyzable stills in the directory (\\1)'),
+ ('连不上达芬奇脚本接口。实际使用 '
+  'RESOLVE_SCRIPT_LIB=(.+?)（(.+?)）；候选库：(.+?)；脚本模块目录：(.+?)（(.+?)）。原始错误：(.+?)。确认达芬奇已打开，或导出静帧后用 jdit '
+  'analyze image。',
+  'Cannot connect to the DaVinci Resolve scripting interface. RESOLVE_SCRIPT_LIB used: \\1 (\\2); '
+  'candidate libraries: \\3; script modules dir: \\4 (\\5). Original error: \\6. Make sure Resolve '
+  'is open, or export a still and use jdit analyze image.'),
+ ('Analyzer 拿到的是达芬奇脚本 stub 而非真实模块，拒绝假成功。',
+  'Analyzer got a DaVinci Resolve scripting stub instead of the real module; refusing to fake '
+  'success.'),
+ ('达芬奇未连接（未打开/无项目/无时间线）：(.+?)。打开达芬奇项目后重试，或导出静帧用 analyze image。',
+  'DaVinci Resolve not connected (not open / no project / no timeline): \\1. Open a Resolve '
+  'project and retry, or export a still and use analyze image.'),
+ ('抓不到达芬奇当前帧缩略图（播放头处可能无片段）',
+  'Cannot grab the current-frame thumbnail from DaVinci Resolve (maybe no clip at the playhead)'),
+ ('达芬奇当前帧数据不完整（(\\d+) 字节，期望 (\\d+)x(\\d+)x3）',
+  'DaVinci Resolve current-frame data incomplete (\\1 bytes, expected \\2x\\3x3)'),
+ ('达芬奇当前帧', 'DaVinci Resolve current frame'),
+ ('未设置（候选都不存在）', 'not set (no candidate exists)'),
+ ('环境变量 RESOLVE_SCRIPT_LIB', 'environment variable RESOLVE_SCRIPT_LIB'),
+ ('自动探测', 'auto-detected'),
+ ('未匹配list（弹给人工确认，不擅自删除或改名）',
+  'Unmatched list (handed to a human; nothing deleted or renamed automatically)'),
+ ('ID conflict清单（同 ID 但 TC/场/镜/条不一致，不静默合并）',
+  'ID conflict list (same ID but TC/scene/shot/take differ; not merged silently)'),
+ ('ID conflict清单（同 ID 但 TC/场/镜/条不一致，未更新原行）',
+  'ID conflict list (same ID but TC/scene/shot/take differ; original row not updated)'),
+ ('ID conflict清单（同 ID 但 TC/场/镜/条不一致）', 'ID conflict list (same ID but TC/scene/shot/take differ)'),
+ ('同 ID 但 TC/场/镜/条不一致', 'same ID but TC/scene/shot/take differ'),
+ ('校验不通过，差异list见 result', 'Verify failed; see result for the difference list'),
+ ('MHL 核对不通过，list见 result', 'MHL check failed; see result for the list'),
+ ('解析出 0 条记录，检查表头/列映射（见 warnings）', 'Parsed 0 records; check header/column mapping (see warnings)'),
+ ('doctor 检查有缺失项', 'doctor found missing items'),
+ ('全部正常。', 'All good.'),
+ ('有缺失项，见上方 ✗。', 'Missing items above (marked ✗).'),
+ ('未找到 fusionscript\\.so，analyze resolve-current 不可用，其余命令不受影响',
+  'fusionscript.so not found; analyze resolve-current unavailable, other commands unaffected'),
+ ('纯逻辑接口齐全', 'pure-logic interface complete'),
+ ('接口不全', 'interface incomplete'),
+ ('已存在，未覆盖', 'already exists, not overwritten'),
+ ('已建', 'created'),
+ ('缺失', 'missing'),
+ ('不存在', 'does not exist'),
+ ('存在', 'exists'),
+ ('表头在第 (\\d+) 行，解析 (\\d+) 条', 'header at row \\1, \\2 records parsed'),
+ ('共 (\\d+) 行', '\\1 rows total'),
+ ('表头', 'header'),
+ ('识别列', 'recognized columns'),
+ ('未识别列', 'unrecognized columns'),
+ ('警告', 'warning'),
+ ('跳过 (.+?)：', 'skipped \\1: '),
+ ('状态库', 'state store'),
+ ('按日期', 'by day'),
+ ('按机位', 'by camera'),
+ ('按卷', 'by reel'),
+ ('输出', 'output'),
+ ('计划文件', 'plan file'),
+ ('冲突', 'conflict'),
+ ('未匹配', 'unmatched'),
+ ('缺字段', 'missing fields'),
+ ('重复', 'duplicate'),
+ ('多出', 'extra'),
+ ('非法路径', 'invalid path'),
+ ('不支持算法', 'unsupported algorithm'),
+ ('大小不符', 'size mismatch'),
+ ('哈希不符', 'hash mismatch'),
+ ('一致文件数', 'matching files'),
+ ('目标多出', 'extra in target'),
+ ('类别', 'category'),
+ ('结论', 'verdict'),
+ ('模式', 'mode'),
+ ('不通过', 'failed'),
+ ('通过', 'passed'),
+ ('校验报告', 'verify report'),
+ ('大小\\+SHA-256', 'size + SHA-256'),
+ ('仅大小', 'size only'),
+ ('18%灰', '18% gray'),
+ ('黑位', 'black level'),
+ ('中灰', 'mid gray'),
+ ('高光截断', 'highlight clipping'),
+ ('暗部截断', 'shadow clipping'),
+ ('画面，IRE ([\\d.]+)，色偏', 'of frame, IRE \\1, color cast'),
+ ('无像素', 'no pixels'),
+ ('字节', 'bytes'),
+ ('失败', 'failed'),
+ ('错误', 'Error'),
+ ('（无）', '(none)'),
+ ('（空）', '(empty)'),
+ ('（当前项目）', '(current project)'),
+ ('（当前）', '(current)'),
+ ('（目录已不存在）', '(directory no longer exists)'),
+ ('（已撤销）', '(undone)'),
+ ('（必填）', '(required)'),
+ ('项目「(.+?)」已建：(.+)\\n结构：days/（日期包）presets/ exports/ material/\\n下一步',
+  'Project \\"\\1\\" created: \\2\\nStructure: days/ (day packages) presets/ exports/ '
+  'material/\\nNext'),
+ ('当前项目：「(.+?)」', 'Current project: \\"\\1\\"'),
+ ('项目「(.+?)」', 'Project \\"\\1\\"'),
+ ('项目 (.+?) 共', 'Project \\1: '),
+ ('日期包 (.+?) (.+?)：(.+)\\n子目录', 'Day package \\1 \\2: \\3\\nSubdirectories'),
+ ('日期包', 'day package'),
+ ('子目录', 'subdirectories'),
+ ('命令：(.+?) (.+)\\n开始：(.+?)  结束：(.+)\\n状态：(.+?)  exit code：(.+?)  pid：(.+)',
+  'Command: \\1 \\2\\nStarted: \\3  Finished: \\4\\nStatus: \\5  exit code: \\6  pid: \\7'),
+ ('开始', 'started'),
+ ('结束', 'finished'),
+ ('状态', 'status'),
+ ('个文件', 'files'),
+ ('个', ''),
+ ('条', ''),
+ ('组', 'groups'),
+ ('行', 'rows'),
+ ('张', ''),
+ ('份', ''),
+ ('机位', 'camera'),
+ ('无', 'none'),
+ ('空', 'empty'),
+ ('目标extra', 'extra in target'),
+ ('场 mismatch', 'scene mismatch'),
+ ('镜 mismatch', 'shot mismatch'),
+ ('条 mismatch', 'take mismatch')]
+
+LANG = "zh"
+
+
+def normalize_lang(value):
+    v = str(value or "").strip().lower()
+    if v in ("zh", "zh-cn", "zh-tw", "cn", "chinese"):
+        return "zh"
+    if v in ("en", "en-us", "en-gb", "english"):
+        return "en"
+    return None
+
+
+def extract_lang(argv):
+    """从 argv 抽出全局 --lang zh|en（可出现在任意位置），返回 (lang, 其余参数)。
+
+    无 --lang 时看环境变量 JDIT_LANG，再缺省 zh。值不合法抛 ValueError，
+    消息中英并列（此时语言本身还没定下来）。
+    Extract global --lang zh|en from argv (any position); return (lang, rest). Without --lang,
+    fall back to JDIT_LANG, then zh. Invalid values raise ValueError with a bilingual message
+    (language not yet settled).
+    """
+    lang, rest, i = None, [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--lang":
+            if i + 1 >= len(argv):
+                raise ValueError("--lang 缺少值（可用 zh/en）/ --lang needs a value (zh or en)")
+            lang = normalize_lang(argv[i + 1])
+            if lang is None:
+                raise ValueError("未知 --lang：%s（可用 zh/en）/ Unknown --lang: %s (use zh or en)"
+                                 % (argv[i + 1], argv[i + 1]))
+            i += 2
+        elif a.startswith("--lang="):
+            lang = normalize_lang(a.split("=", 1)[1])
+            if lang is None:
+                raise ValueError("未知 --lang：%s（可用 zh/en）/ Unknown --lang: %s (use zh or en)"
+                                 % (a.split("=", 1)[1], a.split("=", 1)[1]))
+            i += 1
+        else:
+            rest.append(a)
+            i += 1
+    if lang is None and os.environ.get("JDIT_LANG"):
+        lang = normalize_lang(os.environ["JDIT_LANG"])
+        if lang is None:
+            raise ValueError("未知 JDIT_LANG：%s（可用 zh/en）/ Unknown JDIT_LANG: %s (use zh or en)"
+                             % (os.environ["JDIT_LANG"], os.environ["JDIT_LANG"]))
+    return lang or "zh", rest
+
+
+def msg(key, **kw):
+    return MESSAGES[key][LANG].format(**kw)
+
+
+def localize_text(text):
+    """把中文人类可读文本按短语目录渲染成英文（LANG=zh 时原样返回）。
+    Render Chinese human-readable text to English via the phrase catalog (unchanged when
+    LANG=zh).
+    """
+    if LANG != "en" or not text:
+        return text
+    out = str(text)
+    for pattern, repl in TEXT_EN_PATTERNS:
+        out = re.sub(pattern, repl, out)
+    for zh, en in USAGE_PLACEHOLDERS_EN.items():
+        out = out.replace(zh, en)
+    for zh, en in (("：", ": "), ("。", ". "), ("；", "; "), ("，", ", "),
+                   ("、", ", "), ("（", " ("), ("）", ")"), ("「", '"'),
+                   ("」", '"'), ("……", "..."), ("？", "?")):
+        out = out.replace(zh, en)
+    return out
+
+
+def localize_usage(usage):
+    if LANG != "en":
+        return usage
+    out = usage
+    for zh, en in USAGE_PLACEHOLDERS_EN.items():
+        out = out.replace(zh, en)
+    return out
+
+
+def localized_command(c):
+    """按当前语言返回命令注册表条目的视图（zh 原样，en 换英文描述/风险/用法）。
+    View of a registry entry in the current language (zh verbatim; en swaps
+    description/risk/usage).
+    """
+    if LANG != "en":
+        return c
+    view = dict(c)
+    view["description_zh"] = c["description"]
+    view["description"] = c.get("description_en") or c["description"]
+    view["risk_zh"] = c["risk"]
+    view["risk"] = RISK_EN.get(c["risk"], c["risk"])
+    view["usage_zh"] = c["usage"]
+    view["usage"] = localize_usage(c["usage"])
+    view["params"] = [dict(p, description_zh=p["description"],
+                           description=p.get("description_en") or p["description"])
+                      for p in c["params"]]
+    return view
+
+
 def _p(name, required, desc, typ="string"):
-    return {"name": name, "required": required, "type": typ, "description": desc}
+    return {"name": name, "required": required, "type": typ, "description": desc,
+            "description_en": PARAM_DESCRIPTION_EN.get(desc, desc)}
 
 
 # ---------------- 稳定内部 ID（借法1，与 Workbench JS 同一规范） ----------------
 # 规范串 jdit-asset-v1|<YYYY-MM-DD或空>|<卷号大写去空格>|<normalizeClip(Clip)>，
 # FNV-1a 64（offset 14695981039346656037，prime 1099511628211，UTF-8）→ JD1-<16位小写hex>。
 # 身份只含拍摄日+卷号+Clip，不参与匹配；已存 jdId 优先，字段修正不重新生成。
+# Stable internal ID (same spec as Workbench JS). Canonical string jdit-asset-v1|<YYYY-MM-DD or
+# empty>|<reel uppercased, spaces stripped>|<normalizeClip(Clip)>, FNV-1a 64 (offset
+# 14695981039346656037, prime 1099511628211, UTF-8) -> JD1-<16 lowercase hex>. Identity is
+# shooting day + reel + clip only and never participates in matching; a stored jdId wins and field
+# fixes never regenerate it.
 
 def normalize_shooting_date(value):
     raw = str(value or "").strip()
@@ -136,7 +773,10 @@ def material_row_reel(row):
 
 
 def ensure_material_asset_id(row, shooting_day):
-    """已存正式 ID 沿用；无 Clip 给临时 ID 并标 _idProvisional。返回 jdId。"""
+    """已存正式 ID 沿用；无 Clip 给临时 ID 并标 _idProvisional。返回 jdId。
+    Keep a stored formal ID; without a clip, issue a provisional ID flagged _idProvisional.
+    Returns jdId.
+    """
     if is_jd_asset_id(row.get("jdId")):
         row.pop("_idProvisional", None)
         return row["jdId"]
@@ -168,7 +808,10 @@ def _asset_check_fields(row):
 
 
 def asset_id_conflicts(rows):
-    """同正式 ID 但 TC/场/镜/条有互相矛盾的非空值 → 冲突清单（不静默合并）。"""
+    """同正式 ID 但 TC/场/镜/条有互相矛盾的非空值 → 冲突清单（不静默合并）。
+    Same formal ID but contradictory non-empty TC/scene/shot/take values -> conflict list (never
+    silently merged).
+    """
     groups = {}
     for i, r in enumerate(rows):
         if is_jd_asset_id(r.get("jdId")):
@@ -193,31 +836,31 @@ def asset_id_conflicts(rows):
 
 
 COMMANDS = [
-    {"name": "--version", "usage": "jdit --version", "description": "输出版本号",
+    {"name": "--version", "usage": "jdit --version", "description": "输出版本号", "description_en": 'Print the version number',
      "risk": "只读", "params": [], "output": ["version"]},
     {"name": "doctor", "usage": "jdit doctor [--json]",
-     "description": "检查运行环境：python/node 版本、engine 文件、Workbench HTML、xlsx 库、重命名模块可加载、MCP server 文件，逐项 OK/缺失",
+     "description": "检查运行环境：python/node 版本、engine 文件、Workbench HTML、xlsx 库、重命名模块可加载、MCP server 文件，逐项 OK/缺失", "description_en": 'Check the runtime environment: Python/Node versions, engine files, Workbench HTML, xlsx library, rename module loadability, MCP server file; each item reported OK/missing',
      "risk": "只读", "params": [_p("--json", False, "JSON 输出", "flag")],
      "output": ["ok", "checks[{name,ok,detail}]"]},
     {"name": "capabilities", "usage": "jdit capabilities [--json]",
-     "description": "列出全部命令、参数、风险等级与退出码说明（Agent 先发现后调用）",
+     "description": "列出全部命令、参数、风险等级与退出码说明（Agent 先发现后调用）", "description_en": 'List all commands, parameters, risk levels and exit-code meanings (agents discover before calling)',
      "risk": "只读", "params": [_p("--json", False, "JSON 输出", "flag")],
      "output": ["version", "commands", "exit_codes"]},
     {"name": "schema", "usage": "jdit schema <命令> [--json]",
-     "description": "输出单条命令的结构，如 jdit schema sheets merge",
+     "description": "输出单条命令的结构，如 jdit schema sheets merge", "description_en": 'Print the structure of one command, e.g. jdit schema sheets merge',
      "risk": "只读", "params": [_p("<命令>", True, "命令名，可多词"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["name", "usage", "description", "risk", "params", "output"]},
     {"name": "changelog", "usage": "jdit changelog [--latest] [--json]",
-     "description": "查看更新日志（仓库根 CHANGELOG.md，最新版在最上）；--latest 只看最新一版",
+     "description": "查看更新日志（仓库根 CHANGELOG.md，最新版在最上；--lang en 读 CHANGELOG.en.md）；--latest 只看最新一版", "description_en": 'Show the changelog (CHANGELOG.md at repo root, newest first; CHANGELOG.en.md with --lang en); --latest shows only the newest release',
      "risk": "只读",
      "params": [_p("--latest", False, "只看最新一版", "flag"),
                 _p("--json", False, "JSON 输出", "flag")],
      "output": ["version", "latest", "changelog"]},
     {"name": "mcp serve", "usage": "jdit mcp serve",
-     "description": "以 MCP server 方式启动（exec 现有 node engine/jdit-mcp-server.js，透传 stdio）",
+     "description": "以 MCP server 方式启动（exec 现有 node engine/jdit-mcp-server.js，透传 stdio）", "description_en": 'Start as an MCP server (exec the existing node engine/jdit-mcp-server.js, stdio passed through)',
      "risk": "服务进程", "params": [], "output": ["MCP stdio 协议"]},
     {"name": "sheets merge", "usage": "jdit sheets merge --script <场记单> --camera <摄影单> --out <合并.csv> [--date YYYY-MM-DD] [--map-preset <名>] [--force] [--json]",
-     "description": "合并场记单与摄影场记单，返回匹配统计与未匹配清单；合并 CSV 末尾带 JD-ID 列（--date 为拍摄日，缺省空日期段）；有未匹配或 ID 冲突退出码 1",
+     "description": "合并场记单与摄影场记单，返回匹配统计与未匹配清单；合并 CSV 末尾带 JD-ID 列（--date 为拍摄日，缺省空日期段）；有未匹配或 ID 冲突退出码 1", "description_en": 'Merge the script sheet and camera sheet; returns match statistics and the unmatched list. The merged CSV ends with a JD-ID column (--date is the shooting day; empty date segment if omitted). Exit code 1 if anything is unmatched or ID conflicts exist',
      "risk": "写新文件",
      "params": [_p("--script", True, "场记单 CSV/XLSX"), _p("--camera", True, "摄影场记单 CSV/XLSX"),
                 _p("--out", True, "合并结果 CSV"), _p("--date", False, "拍摄日期 YYYY-MM-DD（JD-ID 身份的一部分）"),
@@ -226,21 +869,21 @@ COMMANDS = [
      "output": ["script", "camera", "merged", "stats", "unmatched", "conflicts", "out"]},
     {"name": "sheets export silverstack",
      "usage": "jdit sheets export silverstack --script <场记单> --camera <摄影单> --out <导入.csv> [--date YYYY-MM-DD] [--map-preset <名>] [--force] [--json]",
-     "description": "合并后导出 Silverstack 可识别的元数据导入 CSV；摄影参数各自成列，不拼进 Comment",
+     "description": "合并后导出 Silverstack 可识别的元数据导入 CSV；摄影参数各自成列，不拼进 Comment", "description_en": 'Merge, then export a Silverstack metadata-import CSV; camera parameters stay in their own columns, never folded into Comment',
      "risk": "写新文件",
      "params": [_p("--script", True, "场记单 CSV/XLSX"), _p("--camera", True, "摄影场记单 CSV/XLSX"),
                 _p("--out", True, "输出 CSV"), _p("--date", False, "拍摄日期 YYYY-MM-DD"),
                 _p("--force", False, "允许覆盖已有输出", "flag"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["rows", "stats", "unmatched", "conflicts", "out"]},
     {"name": "material build", "usage": "jdit material build --csv <Silverstack.csv>... --out <检索表.xlsx> [--force] [--json]",
-     "description": "把 Silverstack 导出的 CSV（可多份）整理成素材检索表 XLSX；检索表不是 OK 选择，不筛 OK 条目",
+     "description": "把 Silverstack 导出的 CSV（可多份）整理成素材检索表 XLSX；检索表不是 OK 选择，不筛 OK 条目", "description_en": 'Turn Silverstack-exported CSVs (one or more) into a material index XLSX; the index is not an OK selection and does not filter OK takes',
      "risk": "写新文件",
      "params": [_p("--csv", True, "Silverstack CSV，可重复或跟多个文件", "string[]"),
                 _p("--out", True, "输出 XLSX"), _p("--force", False, "允许覆盖已有输出", "flag"),
                 _p("--json", False, "JSON 输出", "flag")],
      "output": ["files", "clips", "groups", "conflicts", "out"]},
     {"name": "verify compare", "usage": "jdit verify compare --source <源目录> --target <目标目录> [--mode hash|size] [--json]",
-     "description": "校验两个文件夹一致性（小文件拷贝核对；素材校验由 Silverstack 完成）。不通过退出码 1",
+     "description": "校验两个文件夹一致性（小文件拷贝核对；素材校验由 Silverstack 完成）。不通过退出码 1", "description_en": "Verify two folders match (small-file copy check; media verification is Silverstack's job). Exit code 1 on mismatch",
      "risk": "只读",
      "params": [_p("--source", True, "源文件夹"), _p("--target", True, "目标文件夹"),
                 _p("--mode", False, "hash（默认，大小+SHA-256）或 size（仅大小）"),
@@ -248,7 +891,7 @@ COMMANDS = [
      "output": ["pass", "mode", "ok", "missing", "extra", "sizeDiff", "hashDiff"]},
     {"name": "rename plan",
      "usage": "jdit rename plan <文件或目录>... [--rule 预设.json] [规则参数] --out <计划.json> [--force] [--json]",
-     "description": "只出重命名计划（预览+冲突清单），一个文件都不改；计划带内容哈希。有冲突退出码 1",
+     "description": "只出重命名计划（预览+冲突清单），一个文件都不改；计划带内容哈希。有冲突退出码 1", "description_en": 'Produce a rename plan only (preview + conflict list) without changing any file; the plan carries a content hash. Exit code 1 if conflicts exist',
      "risk": "写新文件（计划文件）",
      "params": [_p("<文件或目录>", True, "可多个；目录按 sorted 取普通文件"),
                 _p("--rule", False, "规则预设 JSON，字段用 NamingRule 字段名，命令行参数覆盖预设"),
@@ -263,45 +906,45 @@ COMMANDS = [
                 _p("--json", False, "JSON 输出", "flag")],
      "output": ["plan", "planned", "conflicts", "unchanged", "items", "conflict_items", "hash"]},
     {"name": "rename apply", "usage": "jdit rename apply --plan <计划.json> [--json]",
-     "description": "按计划两阶段执行重命名；校验计划哈希、源文件仍在、目标未被占用；有冲突的计划拒绝执行；成功写撤销日志",
+     "description": "按计划两阶段执行重命名；校验计划哈希、源文件仍在、目标未被占用；有冲突的计划拒绝执行；成功写撤销日志", "description_en": 'Execute a rename plan in two phases; verifies the plan hash, that sources still exist and targets are free; refuses plans with conflicts; writes an undo log on success',
      "risk": "改文件",
      "params": [_p("--plan", True, "rename plan 生成的计划 JSON"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["applied", "items", "plan", "undo_log"]},
     {"name": "rename undo", "usage": "jdit rename undo [--json]",
-     "description": "撤销上一批重命名（两阶段还原）；旧路径被外部文件占用则拒绝覆盖并保留日志",
+     "description": "撤销上一批重命名（两阶段还原）；旧路径被外部文件占用则拒绝覆盖并保留日志", "description_en": 'Undo the last rename batch (two-phase restore); refuses to overwrite if an old path is now occupied by an external file, keeping the log',
      "risk": "改文件", "params": [_p("--json", False, "JSON 输出", "flag")],
      "output": ["undone", "items", "batch_id"]},
     {"name": "rename history", "usage": "jdit rename history [--json]",
-     "description": "列重命名批次记录（撤销日志）",
+     "description": "列重命名批次记录（撤销日志）", "description_en": 'List rename batches (the undo log)',
      "risk": "只读", "params": [_p("--json", False, "JSON 输出", "flag")],
      "output": ["batches[{id,applied_at,count,undone,plan}]", "undo_log"]},
     {"name": "sheets inspect", "usage": "jdit sheets inspect <文件> [--type script|camera] [--map-preset <名>] [--json]",
-     "description": "探查场记/摄影单：格式、行数、表头行、识别/未识别列、解析条数；解析 0 条退出码 1 并给警告清单",
+     "description": "探查场记/摄影单：格式、行数、表头行、识别/未识别列、解析条数；解析 0 条退出码 1 并给警告清单", "description_en": 'Inspect a script/camera sheet: format, row count, header row, recognized/unrecognized columns, parsed record count; exit code 1 with warnings if 0 records parse',
      "risk": "只读",
      "params": [_p("<文件>", True, "场记单或摄影单 CSV/XLSX"), _p("--type", False, "script 或 camera，缺省自动判断"),
                 _p("--map-preset", False, "按列映射预设校验"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["file", "format", "kind", "rows", "header_row", "header", "recognized", "unrecognized", "records", "parse_counts", "warnings"]},
     {"name": "sheets map save", "usage": "jdit sheets map save --name <名> [--script-map scene=0,shot=1,...] [--camera-map filename=0,...] [--force] [--json]",
-     "description": "保存手动列映射预设到状态目录 presets（字段 scene/shot/take/reel/clip/filename 等，值为列下标）",
+     "description": "保存手动列映射预设到状态目录 presets（字段 scene/shot/take/reel/clip/filename 等，值为列下标）", "description_en": 'Save a manual column-mapping preset under the state dir presets/ (fields scene/shot/take/reel/clip/filename etc., values are column indexes)',
      "risk": "写新文件（状态目录）",
      "params": [_p("--name", True, "预设名"), _p("--script-map", False, "场记单列映射 字段=列下标 逗号分隔"),
                 _p("--camera-map", False, "摄影单列映射"), _p("--force", False, "允许覆盖同名预设", "flag"),
                 _p("--json", False, "JSON 输出", "flag")],
      "output": ["name", "preset", "path"]},
     {"name": "sheets map list", "usage": "jdit sheets map list [--json]",
-     "description": "列列映射预设", "risk": "只读",
+     "description": "列列映射预设", "description_en": 'List column-mapping presets', "risk": "只读",
      "params": [_p("--json", False, "JSON 输出", "flag")], "output": ["presets", "dir"]},
     {"name": "sheets map show", "usage": "jdit sheets map show --name <名> [--json]",
-     "description": "看单个列映射预设内容", "risk": "只读",
+     "description": "看单个列映射预设内容", "description_en": 'Show one column-mapping preset', "risk": "只读",
      "params": [_p("--name", True, "预设名"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["name", "preset", "path"]},
     {"name": "sheets check", "usage": "jdit sheets check --merged <合并.csv> [--json]",
-     "description": "复查合并 CSV：未匹配、缺场/镜/条/文件名、重复条目、JD-ID 冲突清单；有问题退出码 1",
+     "description": "复查合并 CSV：未匹配、缺场/镜/条/文件名、重复条目、JD-ID 冲突清单；有问题退出码 1", "description_en": 'Re-check a merged CSV: unmatched rows, missing scene/shot/take/filename, duplicates, JD-ID conflicts; exit code 1 if problems exist',
      "risk": "只读",
      "params": [_p("--merged", True, "sheets merge 输出的合并 CSV"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["rows", "stats", "unmatched", "missing_fields", "duplicates", "id_conflicts"]},
     {"name": "sheets check-params", "usage": "jdit sheets check-params --merged <合并.csv> [--out <异常清单.csv>] [--iso-stops 2] [--wb-k 800] [--tstop-stops 2] [--focal-ratio 2] [--force] [--json]",
-     "description": "摄影机参数异常检查：同一场次+同一机位内比 ISO/色温/TStop/焦段/快门，组内中位数为基准，阈值先宽后严（ISO差≥2档、色温差>800K、光圈差≥2档、焦段差≥2倍，可调）；缺参数不报、组内有效值<3不报，合并数据无快门字段时明确跳过；只列清单不改数据，有异常退出码 1",
+     "description": "摄影机参数异常检查：同一场次+同一机位内比 ISO/色温/TStop/焦段/快门，组内中位数为基准，阈值先宽后严（ISO差≥2档、色温差>800K、光圈差≥2档、焦段差≥2倍，可调）；缺参数不报、组内有效值<3不报，合并数据无快门字段时明确跳过；只列清单不改数据，有异常退出码 1", "description_en": 'Camera-parameter anomaly check: within the same scene + camera, compare ISO/color temperature/T-stop/focal length/shutter against the group median, thresholds wide before strict (ISO >=2 stops, white balance >800K, aperture >=2 stops, focal length >=2x, adjustable); missing values are not reported, groups with <3 valid values are not reported, and shutter is explicitly skipped when the merged data has no shutter field; list only, never edits data; exit code 1 if anomalies exist',
      "risk": "只读（--out 时写新文件）",
      "params": [_p("--merged", True, "sheets merge 输出的合并 CSV"), _p("--out", False, "异常清单 CSV 输出"),
                 _p("--iso-stops", False, "ISO 阈值（档，默认 2）"), _p("--wb-k", False, "色温阈值（K，默认 800）"),
@@ -310,7 +953,7 @@ COMMANDS = [
      "output": ["rows", "groups", "checkedGroups", "thresholds", "skippedFields", "anomalies", "out"]},
     {"name": "sheets export ok-list",
      "usage": "jdit sheets export ok-list (--csv <Silverstack.csv>... | --merged <合并.csv>) --out <OK清单.csv> [--force] [--json]",
-     "description": "导出 OK 清单（成绩 token 含 OK/KP/KEEP 即进，KEEP/OK、NG/OK 等组合也进，复用 Workbench exportOkList 口径）；无符合条目明确报错退出 3",
+     "description": "导出 OK 清单（成绩 token 含 OK/KP/KEEP 即进，KEEP/OK、NG/OK 等组合也进，复用 Workbench exportOkList 口径）；无符合条目明确报错退出 3", "description_en": 'Export the OK list (a take is included if its grade token contains OK/KP/KEEP, combinations like KEEP/OK and NG/OK included; same rule as Workbench exportOkList); explicit error exit 3 if nothing qualifies',
      "risk": "写新文件",
      "params": [_p("--csv", False, "Silverstack CSV，可多份", "string[]"), _p("--merged", False, "或合并 CSV"),
                 _p("--out", True, "输出 CSV"), _p("--force", False, "允许覆盖", "flag"),
@@ -318,165 +961,165 @@ COMMANDS = [
      "output": ["rows", "source_rows", "out"]},
     {"name": "sheets export drylab",
      "usage": "jdit sheets export drylab --merged <合并.csv> --out <Drylab.csv> [--no-script] [--no-camera] [--force] [--json]",
-     "description": "导出 Drylab Set Report CSV（复用 Workbench exportDrylabCSV）",
+     "description": "导出 Drylab Set Report CSV（复用 Workbench exportDrylabCSV）", "description_en": 'Export a Drylab Set Report CSV (reuses Workbench exportDrylabCSV)',
      "risk": "写新文件",
      "params": [_p("--merged", True, "合并 CSV"), _p("--out", True, "输出 CSV"),
                 _p("--no-script", False, "不含场记 tags", "flag"), _p("--no-camera", False, "不含摄影备注", "flag"),
                 _p("--force", False, "允许覆盖", "flag"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["rows", "out"]},
     {"name": "material append", "usage": "jdit material append --day YYYY-MM-DD --csv <Silverstack.csv>... [--out <累积检索表.xlsx>] [--force] [--json]",
-     "description": "当日 Silverstack CSV 累积进状态库（按 JD-ID 去重：同 ID 内容变了更新、没变算重复，TC/场/镜/条冲突进清单退出码 1）；--out 同时导出累积检索表",
+     "description": "当日 Silverstack CSV 累积进状态库（按 JD-ID 去重：同 ID 内容变了更新、没变算重复，TC/场/镜/条冲突进清单退出码 1）；--out 同时导出累积检索表", "description_en": "Accumulate a day's Silverstack CSVs into the state store (deduplicated by JD-ID: changed content updates, unchanged counts as duplicate; TC/scene/shot/take conflicts go to a list with exit code 1); --out also exports the accumulated index",
      "risk": "写新文件（状态库）",
      "params": [_p("--day", True, "拍摄日期 YYYY-MM-DD"), _p("--csv", True, "Silverstack CSV，可多份", "string[]"),
                 _p("--out", False, "同时导出累积检索表 XLSX"), _p("--force", False, "允许覆盖 --out", "flag"),
                 _p("--json", False, "JSON 输出", "flag")],
      "output": ["day", "added", "duplicates", "updated", "conflicts", "total", "state", "export"]},
     {"name": "material search", "usage": "jdit material search [关键词] [--scene <场>] [--reel <卷>] [--camera <机位>] [--day YYYY-MM-DD] [--json]",
-     "description": "在累积状态库查素材（关键词匹配文件名/场/镜/条/备注/JD-ID 等，结果带 jd_id）",
+     "description": "在累积状态库查素材（关键词匹配文件名/场/镜/条/备注/JD-ID 等，结果带 jd_id）", "description_en": 'Search accumulated material in the state store (keyword matches filename/scene/shot/take/notes/JD-ID etc.; results carry jd_id)',
      "risk": "只读",
      "params": [_p("[关键词]", False, "模糊匹配"), _p("--scene/--reel/--camera/--day", False, "精确过滤"),
                 _p("--json", False, "JSON 输出", "flag")],
      "output": ["hits", "items", "total"]},
     {"name": "material stats", "usage": "jdit material stats [--json]",
-     "description": "状态库统计：总数、总 GB、按日期/机位/卷分布", "risk": "只读",
+     "description": "状态库统计：总数、总 GB、按日期/机位/卷分布", "description_en": 'State-store statistics: total clips, total GB, breakdown by day/camera/reel', "risk": "只读",
      "params": [_p("--json", False, "JSON 输出", "flag")],
      "output": ["total", "total_gb", "by_day", "by_camera", "by_reel", "state"]},
     {"name": "material export", "usage": "jdit material export --out <累积检索表.xlsx> [--force] [--json]",
-     "description": "把状态库累积素材导出为素材检索表 XLSX（与 material build 同口径）",
+     "description": "把状态库累积素材导出为素材检索表 XLSX（与 material build 同口径）", "description_en": 'Export accumulated material from the state store as a material index XLSX (same format as material build)',
      "risk": "写新文件",
      "params": [_p("--out", True, "输出 XLSX"), _p("--force", False, "允许覆盖", "flag"),
                 _p("--json", False, "JSON 输出", "flag")],
      "output": ["clips", "groups", "out"]},
     {"name": "verify scan", "usage": "jdit verify scan <目录> [--json]",
-     "description": "递归扫描目录：文件数、总大小、相对路径清单", "risk": "只读",
+     "description": "递归扫描目录：文件数、总大小、相对路径清单", "description_en": 'Recursively scan a directory: file count, total size, relative-path list', "risk": "只读",
      "params": [_p("<目录>", True, "要扫描的目录"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["dir", "files", "total_bytes", "items[{path,size}]"]},
     {"name": "verify hash", "usage": "jdit verify hash <目录> [--out <清单.json>] [--force] [--json]",
-     "description": "计算目录内全部文件 SHA-256 清单，可写 JSON 文件", "risk": "只读/写新文件",
+     "description": "计算目录内全部文件 SHA-256 清单，可写 JSON 文件", "description_en": 'Compute a SHA-256 list for every file in a directory; can write a JSON file', "risk": "只读/写新文件",
      "params": [_p("<目录>", True, "目录"), _p("--out", False, "清单 JSON 输出"),
                 _p("--force", False, "允许覆盖", "flag"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["dir", "files", "items[{path,size,sha256}]", "out"]},
     {"name": "verify mhl create", "usage": "jdit verify mhl create <目录> [--algo xxh64|xxh3|xxh128|md5|sha1|c4] [--process in-place|transfer] [--out <文件.mhl>] [--force] [--json]",
-     "description": "生成 ASC MHL v2.0 清单：缺省在目录下建/追加 ascmhl 历史（NNNN_文件夹_日期_时间Z.mhl + ascmhl_chain.xml），--out 生成独立清单；默认算法 xxh64（无 xxhash 库时 md5），忽略 .DS_Store 与 ascmhl 目录，符号链接跳过并报告",
+     "description": "生成 ASC MHL v2.0 清单：缺省在目录下建/追加 ascmhl 历史（NNNN_文件夹_日期_时间Z.mhl + ascmhl_chain.xml），--out 生成独立清单；默认算法 xxh64（无 xxhash 库时 md5），忽略 .DS_Store 与 ascmhl 目录，符号链接跳过并报告", "description_en": 'Create an ASC MHL v2.0 manifest: by default builds/appends ascmhl history in the directory (NNNN_folder_date_timeZ.mhl + ascmhl_chain.xml); --out writes a standalone manifest. Default algorithm xxh64 (md5 when xxhash is unavailable); ignores .DS_Store and ascmhl directories; symlinks are skipped and reported',
      "risk": "写新文件",
      "params": [_p("<目录>", True, "素材目录（清单范围）"), _p("--algo", False, "哈希算法，缺省 xxh64 无库时 md5"),
                 _p("--process", False, "in-place（缺省）或 transfer"), _p("--out", False, "独立清单输出路径，不建历史"),
                 _p("--force", False, "允许覆盖 --out", "flag"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["dir", "manifest", "chain", "generation", "algorithm", "files", "actions", "skipped_symlinks"]},
     {"name": "verify mhl parse", "usage": "jdit verify mhl parse <文件.mhl> [--json]",
-     "description": "解析 MHL：条目、文件、大小、哈希算法与值", "risk": "只读",
+     "description": "解析 MHL：条目、文件、大小、哈希算法与值", "description_en": 'Parse an MHL file: entries, files, sizes, hash algorithms and values', "risk": "只读",
      "params": [_p("<文件.mhl>", True, "MHL 文件"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["file", "entries", "items[{file,size,hashes}]"]},
     {"name": "verify mhl check", "usage": "jdit verify mhl check --mhl <文件.mhl> --dir <目录> [--json]",
-     "description": "按 MHL 核对目录：缺失/大小不符/哈希不符（mismatch）清单；不支持的哈希算法明确列出；有问题退出码 1",
+     "description": "按 MHL 核对目录：缺失/大小不符/哈希不符（mismatch）清单；不支持的哈希算法明确列出；有问题退出码 1", "description_en": 'Check a directory against an MHL file: missing/size-mismatch/hash-mismatch (mismatch) lists; unsupported hash algorithms are listed explicitly; exit code 1 if problems exist',
      "risk": "只读",
      "params": [_p("--mhl", True, "MHL 文件"), _p("--dir", True, "素材目录"),
                 _p("--json", False, "JSON 输出", "flag")],
      "output": ["pass", "ok", "missing", "extra", "sizeDiff", "hashDiff", "unsupported", "invalid"]},
     {"name": "verify report", "usage": "jdit verify report --result <结果.json> --out <报告.csv|.xlsx> [--force] [--json]",
-     "description": "把 verify compare 的 JSON 结果导出为 CSV 或 XLSX 报告",
+     "description": "把 verify compare 的 JSON 结果导出为 CSV 或 XLSX 报告", "description_en": 'Export a verify compare JSON result as a CSV or XLSX report',
      "risk": "写新文件",
      "params": [_p("--result", True, "compare 的 --json 输出或 result 对象 JSON"),
                 _p("--out", True, "输出 .csv 或 .xlsx"), _p("--force", False, "允许覆盖", "flag"),
                 _p("--json", False, "JSON 输出", "flag")],
      "output": ["rows", "out", "pass"]},
     {"name": "analyze profiles", "usage": "jdit analyze profiles [--json]",
-     "description": "列 Analyzer 支持的 Log/显示曲线与文件名识别规则", "risk": "只读",
+     "description": "列 Analyzer 支持的 Log/显示曲线与文件名识别规则", "description_en": 'List the Log/display curves and filename-recognition rules the Analyzer supports', "risk": "只读",
      "params": [_p("--json", False, "JSON 输出", "flag")],
      "output": ["profiles[{key,name,gray,black,high_t,low_t,src,note}]", "camera_patterns"]},
     {"name": "analyze image", "usage": "jdit analyze image <图片> [--profile auto|display|logc4|logc3|slog3|log3g10|dlog] [--json]",
-     "description": "单帧分析：曝光 EV、黑位、截断、三分区 IRE/色偏、综合判定（复用 Analyzer 纯逻辑，需 numpy+Pillow）",
+     "description": "单帧分析：曝光 EV、黑位、截断、三分区 IRE/色偏、综合判定（复用 Analyzer 纯逻辑，需 numpy+Pillow）", "description_en": 'Single-frame analysis: exposure EV, black level, clipping, three-zone IRE/color cast, overall verdicts (reuses Analyzer pure logic; needs numpy+Pillow)',
      "risk": "只读",
      "params": [_p("<图片>", True, "PNG/JPG/TIFF 等静帧"), _p("--profile", False, "auto 按文件名识别，缺省 auto"),
                 _p("--json", False, "JSON 输出", "flag")],
      "output": ["file", "profile", "detected_camera", "exposure", "zones", "verdicts", "summary"]},
     {"name": "backup create", "usage": "jdit backup create [--out <备份.zip>] [--force] [--json]",
-     "description": "备份 CLI 状态（素材状态库、列映射预设、重命名撤销日志）为单个 zip；不备份原始素材",
+     "description": "备份 CLI 状态（素材状态库、列映射预设、重命名撤销日志）为单个 zip；不备份原始素材", "description_en": 'Back up CLI state (material store, column-mapping presets, rename undo log) as one zip; original media is not backed up',
      "risk": "写新文件",
      "params": [_p("--out", False, "输出 zip，缺省状态目录 backups/ 下带时间戳"),
                 _p("--force", False, "允许覆盖", "flag"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["out", "files", "bytes"]},
     {"name": "backup restore", "usage": "jdit backup restore <备份.zip> [--json]",
-     "description": "恢复 CLI 状态；恢复前自动把当前状态备份到 backups/pre-restore-*.zip",
+     "description": "恢复 CLI 状态；恢复前自动把当前状态备份到 backups/pre-restore-*.zip", "description_en": 'Restore CLI state; current state is automatically backed up to backups/pre-restore-*.zip first',
      "risk": "改文件（状态目录）",
      "params": [_p("<备份.zip>", True, "backup create 生成的 zip"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["restored_files", "pre_restore_backup", "state"]},
     {"name": "backup list", "usage": "jdit backup list [--json]",
-     "description": "列状态目录 backups/ 下的备份", "risk": "只读",
+     "description": "列状态目录 backups/ 下的备份", "description_en": 'List backups under the state dir backups/', "risk": "只读",
      "params": [_p("--json", False, "JSON 输出", "flag")], "output": ["backups[{path,bytes,modified}]", "dir"]},
     {"name": "skill export", "usage": "jdit skill export [--out SKILL.md] [--force] [--json]",
-     "description": "从 COMMANDS 注册表自动生成给 Agent 读的 SKILL.md（单一事实源）；缺省写 cli/SKILL.md",
+     "description": "从 COMMANDS 注册表自动生成给 Agent 读的 SKILL.md 与 SKILL.en.md（单一事实源）；缺省写 cli/ 下两份", "description_en": 'Generate the agent-facing SKILL.md and SKILL.en.md from the COMMANDS registry (single source of truth); by default writes both under cli/',
      "risk": "写新文件",
-     "params": [_p("--out", False, "输出路径，缺省 cli/SKILL.md"), _p("--force", False, "允许覆盖", "flag"),
+     "params": [_p("--out", False, "输出路径，缺省 cli/SKILL.md（同时生成 .en.md）"), _p("--force", False, "允许覆盖", "flag"),
                 _p("--json", False, "JSON 输出", "flag")],
      "output": ["out", "commands", "version", "bytes"]},
     {"name": "project init", "usage": "jdit project init <目录> --name <片名> [--force] [--json]",
-     "description": "建项目结构：jdit-project.json 清单 + days/ presets/ exports/ material/；只建目录与清单，不动原始素材，不预设代理规格",
+     "description": "建项目结构：jdit-project.json 清单 + days/ presets/ exports/ material/；只建目录与清单，不动原始素材，不预设代理规格", "description_en": 'Create a project structure: jdit-project.json manifest + days/ presets/ exports/ material/; only creates directories and the manifest, never touches original media, presets no proxy specs',
      "risk": "写新文件",
      "params": [_p("<目录>", True, "项目目录（不存在则创建）"), _p("--name", True, "片名"),
                 _p("--force", False, "已有 jdit-project.json 时允许覆盖清单", "flag"),
                 _p("--json", False, "JSON 输出", "flag")],
      "output": ["project", "name", "config", "dirs"]},
     {"name": "project open", "usage": "jdit project open <目录> [--json]",
-     "description": "打开项目并记为当前项目（状态目录 current-project.json），day 等命令缺省作用于它",
+     "description": "打开项目并记为当前项目（状态目录 current-project.json），day 等命令缺省作用于它", "description_en": 'Open a project and remember it as the current project (state dir current-project.json); day and similar commands default to it',
      "risk": "写新文件（状态目录）",
      "params": [_p("<目录>", True, "project init 建的项目目录"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["project", "name", "days"]},
     {"name": "project status", "usage": "jdit project status [<目录>] [--json]",
-     "description": "看项目概况：片名、日期包数、每包产出文件数；缺省看当前项目",
+     "description": "看项目概况：片名、日期包数、每包产出文件数；缺省看当前项目", "description_en": 'Project overview: title, number of day packages, output file count per package; defaults to the current project',
      "risk": "只读",
      "params": [_p("[<目录>]", False, "项目目录，缺省当前项目"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["project", "name", "created_at", "days[{date,files,by_dir}]", "current"]},
     {"name": "project list", "usage": "jdit project list [--json]",
-     "description": "列本机初始化/打开过的项目（状态目录登记表）",
+     "description": "列本机初始化/打开过的项目（状态目录登记表）", "description_en": 'List projects initialized/opened on this machine (state-dir registry)',
      "risk": "只读", "params": [_p("--json", False, "JSON 输出", "flag")],
      "output": ["projects[{name,project,last_opened_at,exists}]", "current"]},
     {"name": "project show", "usage": "jdit project show [<目录>] [--json]",
-     "description": "project status 的别名",
+     "description": "project status 的别名", "description_en": 'Alias of project status',
      "risk": "只读",
      "params": [_p("[<目录>]", False, "项目目录，缺省当前项目"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["project", "name", "created_at", "days[{date,files,by_dir}]", "current"]},
     {"name": "day create", "usage": "jdit day create --date YYYY-MM-DD [--project <目录>] [--json]",
-     "description": "建日期包 days/<日期>/{sheets,material,exports,verify,stills} + day.json 清单；一天一个日期包，产出进对应文件夹",
+     "description": "建日期包 days/<日期>/{sheets,material,exports,verify,stills} + day.json 清单；一天一个日期包，产出进对应文件夹", "description_en": 'Create a day package days/<date>/{sheets,material,exports,verify,stills} + day.json manifest; one package per day, outputs go into the matching folders',
      "risk": "写新文件",
      "params": [_p("--date", True, "拍摄日期 YYYY-MM-DD"), _p("--project", False, "项目目录，缺省当前项目"),
                 _p("--json", False, "JSON 输出", "flag")],
      "output": ["project", "date", "day_dir", "dirs", "existed"]},
     {"name": "day list", "usage": "jdit day list [--project <目录>] [--json]",
-     "description": "列已有日期包及每包产出清单（各子目录文件数）",
+     "description": "列已有日期包及每包产出清单（各子目录文件数）", "description_en": "List day packages with each package's output summary (file counts per subfolder)",
      "risk": "只读",
      "params": [_p("--project", False, "项目目录，缺省当前项目"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["project", "days[{date,day_dir,files,by_dir}]"]},
     {"name": "day show", "usage": "jdit day show --date YYYY-MM-DD [--project <目录>] [--json]",
-     "description": "看单个日期包：清单与各子目录文件列表",
+     "description": "看单个日期包：清单与各子目录文件列表", "description_en": 'Show one day package: manifest and file lists per subfolder',
      "risk": "只读",
      "params": [_p("--date", True, "拍摄日期 YYYY-MM-DD"), _p("--project", False, "项目目录，缺省当前项目"),
                 _p("--json", False, "JSON 输出", "flag")],
      "output": ["project", "date", "day_dir", "manifest", "files_by_dir"]},
     {"name": "jobs list", "usage": "jdit jobs list [--limit N] [--json]",
-     "description": "列最近命令执行记录（任务历史）：命令、开始时间、状态、退出码；每条 jdit 命令自动留记录",
+     "description": "列最近命令执行记录（任务历史）：命令、开始时间、状态、退出码；每条 jdit 命令自动留记录", "description_en": 'List recent command runs (job history): command, start time, status, exit code; every jdit command records itself',
      "risk": "只读",
      "params": [_p("--limit", False, "最多列几条，缺省 20", "int"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["jobs[{id,command,argv,started_at,finished_at,status,exit_code,pid}]", "total"]},
     {"name": "jobs status", "usage": "jdit jobs status <id> [--json]",
-     "description": "查单条任务记录详情（含结果摘要）；进程已不在但没留完成记录的标 interrupted",
+     "description": "查单条任务记录详情（含结果摘要）；进程已不在但没留完成记录的标 interrupted", "description_en": 'Show one job record in detail (with result summary); a job whose process is gone without a finish record is marked interrupted',
      "risk": "只读",
      "params": [_p("<id>", True, "jobs list 里的任务 id"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["id", "command", "argv", "started_at", "finished_at", "status", "exit_code", "pid", "result_summary", "error"]},
     {"name": "jobs cancel", "usage": "jdit jobs cancel <id> [--json]",
-     "description": "取消正在运行的任务（对记录的 pid 发 SIGTERM）；已结束的拒绝取消退出码 4",
+     "description": "取消正在运行的任务（对记录的 pid 发 SIGTERM）；已结束的拒绝取消退出码 4", "description_en": 'Cancel a running job (SIGTERM to the recorded pid); exit code 4 if it already finished',
      "risk": "改进程状态",
      "params": [_p("<id>", True, "任务 id"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["id", "command", "status", "pid"]},
     {"name": "analyze batch", "usage": "jdit analyze batch <目录> --out <报告.json|.xlsx> [--profile auto|display|logc4|logc3|slog3|log3g10|dlog] [--recursive] [--force] [--json]",
-     "description": "批量分析目录内静帧（png/jpg/tiff 等），逐张曝光/色偏/判定汇总成报告；有打不开的图列清单退出码 1，0 张图退出码 3",
+     "description": "批量分析目录内静帧（png/jpg/tiff 等），逐张曝光/色偏/判定汇总成报告；有打不开的图列清单退出码 1，0 张图退出码 3", "description_en": 'Batch-analyze stills in a directory (png/jpg/tiff etc.), summarizing exposure/color cast/verdicts per frame into a report; unreadable images are listed with exit code 1, zero images exit code 3',
      "risk": "写新文件",
      "params": [_p("<目录>", True, "静帧目录"), _p("--out", True, "报告 .json 或 .xlsx"),
                 _p("--profile", False, "缺省 auto 按文件名识别"), _p("--recursive", False, "含子目录", "flag"),
                 _p("--force", False, "允许覆盖", "flag"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["dir", "images", "analyzed", "failed", "items", "out"]},
     {"name": "analyze resolve-current", "usage": "jdit analyze resolve-current [--profile auto|display|logc4|logc3|slog3|log3g10|dlog] [--json]",
-     "description": "分析达芬奇当前播放头帧（走 Analyzer 现有 ResolveBridge 官方脚本接口抓缩略图，含调色/输出变换，缺省 display）；达芬奇未开/无项目明确报错退出 3",
+     "description": "分析达芬奇当前播放头帧（走 Analyzer 现有 ResolveBridge 官方脚本接口抓缩略图，含调色/输出变换，缺省 display）；达芬奇未开/无项目明确报错退出 3", "description_en": "Analyze the frame at DaVinci Resolve's playhead (via the Analyzer's existing ResolveBridge official scripting interface thumbnail, including grade/output transform; default display); explicit error exit 3 if Resolve is not open or has no project",
      "risk": "只读",
      "params": [_p("--profile", False, "缺省 display（缩略图已含输出变换）；auto 按当前片段名识别"),
                 _p("--json", False, "JSON 输出", "flag")],
@@ -498,6 +1141,9 @@ _last_emit = {}
 
 
 def emit(command, exit_code, json_mode, result=None, error=None, human=""):
+    if LANG == "en":
+        error = localize_text(error) if error else error
+        human = localize_text(human) if human else human
     _last_emit.clear()
     _last_emit.update({"command": command, "exit_code": exit_code,
                        "result": result, "error": error})
@@ -512,12 +1158,15 @@ def emit(command, exit_code, json_mode, result=None, error=None, human=""):
         if human:
             print(human, file=sys.stdout if exit_code == 0 else sys.stderr)
         elif error:
-            print("错误：" + error, file=sys.stderr)
+            print(msg("error_prefix") + error, file=sys.stderr)
     return exit_code
 
 
 def parse_opts(args, value_opts, flag_opts, multi_opts=()):
-    """极简参数解析：未知参数/缺值 → CliError(2)。multi_opts 可重复、可跟多个值。"""
+    """极简参数解析：未知参数/缺值 → CliError(2)。multi_opts 可重复、可跟多个值。
+    Minimal arg parsing: unknown option / missing value -> CliError(2). multi_opts may repeat
+    and take several values.
+    """
     opts, flags, pos = {}, set(), []
     i = 0
     while i < len(args):
@@ -532,11 +1181,11 @@ def parse_opts(args, value_opts, flag_opts, multi_opts=()):
                 vals.append(args[i])
                 i += 1
             if not vals:
-                raise CliError("参数 %s 缺少值" % a, 2)
+                raise CliError(msg("option_missing_value", name=a), 2)
             opts.setdefault(a, []).extend(vals)
         elif a in value_opts:
             if i + 1 >= len(args):
-                raise CliError("参数 %s 缺少值" % a, 2)
+                raise CliError(msg("option_missing_value", name=a), 2)
             opts[a] = args[i + 1]
             i += 2
         elif a.startswith("--") and "=" in a:
@@ -546,10 +1195,10 @@ def parse_opts(args, value_opts, flag_opts, multi_opts=()):
             elif k in value_opts:
                 opts[k] = v
             else:
-                raise CliError("未知参数：%s" % k, 2)
+                raise CliError(msg("unknown_option", name=k), 2)
             i += 1
         elif a.startswith("--"):
-            raise CliError("未知参数：%s" % a, 2)
+            raise CliError(msg("unknown_option", name=a), 2)
         else:
             pos.append(a)
             i += 1
@@ -559,27 +1208,27 @@ def parse_opts(args, value_opts, flag_opts, multi_opts=()):
 def require_opts(opts, names):
     for n in names:
         if n not in opts or opts[n] in ("", []):
-            raise CliError("缺少必填参数 %s" % n, 2)
+            raise CliError(msg("missing_required", name=n), 2)
 
 
 def require_file(p, label="文件"):
     p = abspath(p)
     if not os.path.isfile(p):
-        raise CliError("%s不存在：%s" % (label, p), 3)
+        raise CliError(msg("not_exist", label=LABEL_EN.get(label, label) if LANG == "en" else label, path=p), 3)
     return p
 
 
 def require_dir(p, label="目录"):
     p = abspath(p)
     if not os.path.isdir(p):
-        raise CliError("%s不存在：%s" % (label, p), 3)
+        raise CliError(msg("not_exist", label=LABEL_EN.get(label, label) if LANG == "en" else label, path=p), 3)
     return p
 
 
 def prepare_out(p, force):
     p = abspath(p)
     if os.path.exists(p) and not force:
-        raise CliError("输出文件已存在，拒绝覆盖（加 --force 才覆盖）：%s" % p, 4)
+        raise CliError(msg("output_exists", path=p), 4)
     parent = os.path.dirname(p)
     if parent:
         os.makedirs(parent, exist_ok=True)
@@ -592,7 +1241,8 @@ def call_bridge(op, args):
         raise CliError("找不到 node，engine 命令需要 Node.js（见 cli/README.md）", 3)
     proc = subprocess.run(
         [node, BRIDGE], input=json.dumps({"op": op, "args": args}, ensure_ascii=False),
-        capture_output=True, text=True)
+        capture_output=True, text=True,
+        env=dict(os.environ, JDIT_LANG=LANG))
     out = (proc.stdout or "").strip().splitlines()
     if not out:
         raise CliError("engine 无输出：%s" % (proc.stderr or "").strip()[-500:], 3)
@@ -606,6 +1256,7 @@ def call_bridge(op, args):
 
 
 # ---------------- 重命名模块加载（无 GUI 环境注入 tkinter stub） ----------------
+# Rename module loading (tkinter stub injected without a GUI)
 
 _rename_mod = None
 
@@ -680,11 +1331,15 @@ def plan_hash(doc):
 
 
 # ---------------- meta 命令 ----------------
+# meta commands
 
 def cmd_doctor(json_mode):
     checks = []
 
     def add(name, ok, detail):
+        if LANG == "en":
+            name = LABEL_EN.get(name, name)
+            detail = localize_text(detail)
         checks.append({"name": name, "ok": bool(ok), "detail": detail})
 
     add("python", True, sys.version.split()[0] + " (" + sys.executable + ")")
@@ -715,20 +1370,25 @@ def cmd_doctor(json_mode):
     except Exception as e:
         add("重命名模块可加载", False, str(e))
     # 达芬奇脚本库是可选依赖（只有 analyze resolve-current 用），只报状态不判失败
+    # DaVinci scripting library is optional (only analyze resolve-current needs it); report
+    # status, never fail on it.
     lib, lib_source = pick_resolve_lib()
     add("达芬奇脚本库（可选）", True,
         "%s（%s）" % (lib, lib_source) if lib else
         "未找到 fusionscript.so，analyze resolve-current 不可用，其余命令不受影响")
     all_ok = all(c["ok"] for c in checks)
-    human = "\n".join(("✓ " if c["ok"] else "✗ ") + c["name"] + "：" + c["detail"] for c in checks)
-    human += "\n" + ("全部正常。" if all_ok else "有缺失项，见上方 ✗。")
+    sep = ": " if LANG == "en" else "："
+    human = "\n".join(("✓ " if c["ok"] else "✗ ") + c["name"] + sep + c["detail"] for c in checks)
+    human += "\n" + (msg("doctor_all_ok") if all_ok else msg("doctor_missing"))
     return emit("doctor", 0 if all_ok else 1, json_mode,
                 result={"ok": all_ok, "checks": checks},
-                error=None if all_ok else "doctor 检查有缺失项", human=human)
+                error=None if all_ok else msg("doctor_error"), human=human)
 
 
 def changelog_sections(text):
-    """按 ## 版本标题切段，返回 [(标题, 段落全文)]，最新在最上。"""
+    """按 ## 版本标题切段，返回 [(标题, 段落全文)]，最新在最上。
+    Split by ## version headings; return [(title, section text)], newest first.
+    """
     sections, title, buf = [], None, []
     for line in text.splitlines():
         if line.startswith("## "):
@@ -746,14 +1406,14 @@ def cmd_changelog(args, json_mode):
     opts, flags, pos = parse_opts(args, set(), {"--latest"})
     if pos:
         raise CliError("多余参数：%s" % " ".join(pos), 2)
-    path = os.path.join(ROOT, "CHANGELOG.md")
+    path = os.path.join(ROOT, "CHANGELOG.en.md" if LANG == "en" else "CHANGELOG.md")
     if not os.path.isfile(path):
         raise CliError("更新日志不存在：%s" % path, 3)
     with open(path, encoding="utf-8") as f:
         text = f.read()
     sections = changelog_sections(text)
     if not sections:
-        raise CliError("CHANGELOG.md 里没有版本段（## 标题）：%s" % path, 3)
+        raise CliError("%s 里没有版本段（## 标题）：%s" % (os.path.basename(path), path), 3)
     latest_title, latest_text = sections[0]
     shown = latest_text if "--latest" in flags else text.strip()
     return emit("changelog", 0, json_mode,
@@ -763,11 +1423,15 @@ def cmd_changelog(args, json_mode):
 
 
 def cmd_capabilities(json_mode):
-    result = {"version": VERSION, "commands": COMMANDS, "exit_codes": EXIT_CODES}
-    lines = ["J-DIT CLI %s（P2）命令一览：" % VERSION]
-    for c in COMMANDS:
+    exit_codes = EXIT_CODES_EN if LANG == "en" else EXIT_CODES
+    commands = [localized_command(c) for c in COMMANDS]
+    result = {"version": VERSION, "lang": LANG, "commands": commands,
+              "exit_codes": exit_codes}
+    lines = [msg("capabilities_title", version=VERSION)]
+    for c in commands:
         lines.append("  %-28s [%s] %s" % (c["name"], c["risk"], c["description"]))
-    lines.append("退出码：" + "；".join("%s=%s" % kv for kv in EXIT_CODES.items()))
+    lines.append(msg("exit_codes_label") + ("; " if LANG == "en" else "；").join(
+        "%s=%s" % kv for kv in exit_codes.items()))
     return emit("capabilities", 0, json_mode, result=result, human="\n".join(lines))
 
 
@@ -777,12 +1441,16 @@ def cmd_schema(args, json_mode):
         raise CliError("用法：jdit schema <命令>，如 jdit schema sheets merge", 2)
     for c in COMMANDS:
         if c["name"] == name:
-            human = "%s\n用法：%s\n风险：%s\n参数：\n%s\n输出：%s" % (
-                c["description"], c["usage"], c["risk"],
-                "\n".join("  %s%s %s" % (p["name"], "（必填）" if p["required"] else "", p["description"])
-                          for p in c["params"]) or "  （无）",
-                ", ".join(c["output"]))
-            return emit("schema", 0, json_mode, result=c, human=human)
+            view = localized_command(c)
+            human = msg("schema_human", desc=view["description"], usage=view["usage"],
+                        risk=view["risk"],
+                        params="\n".join(
+                            "  %s%s %s" % (p["name"],
+                                           msg("required_mark") if p["required"] else "",
+                                           p["description"])
+                            for p in view["params"]) or msg("none"),
+                        output=", ".join(view["output"]))
+            return emit("schema", 0, json_mode, result=view, human=human)
     raise CliError("未知命令：%s（用 jdit capabilities 看全部命令）" % name, 2)
 
 
@@ -800,6 +1468,7 @@ def cmd_mcp_serve(extra_args):
 
 
 # ---------------- engine 命令 ----------------
+# engine commands
 
 def cmd_sheets_merge(args, json_mode):
     opts, flags, pos = parse_opts(args, {"--script", "--camera", "--out", "--map-preset", "--date"}, {"--force"})
@@ -987,7 +1656,7 @@ def cmd_sheets_inspect(args, json_mode):
     result = dict(r)
     result["file"] = f
     human = "%s：%s，共 %d 行，表头在第 %d 行，解析 %d 条。\n表头：%s\n识别列：%s" % (
-        f, "摄影单" if r["kind"] == "camera" else "场记单", r["rows"], r["header_row"] + 1,
+        f, ("camera sheet" if LANG == "en" else "摄影单") if r["kind"] == "camera" else ("script sheet" if LANG == "en" else "场记单"), r["rows"], r["header_row"] + 1,
         r["records"], " | ".join(r["header"]),
         ", ".join("%s=%s[%d]" % (k, v["header"], v["index"]) for k, v in r["recognized"].items()) or "（无）")
     if r["unrecognized"]:
@@ -1187,6 +1856,7 @@ def cmd_sheets_export_drylab(args, json_mode):
 
 
 # ---------------- material 状态库 ----------------
+# material state store
 
 def material_state_path():
     return os.path.join(state_dir(), "material-index.json")
@@ -1254,6 +1924,8 @@ def cmd_material_append(args, json_mode):
         row["_source"] = row.get("fileName", "")
         row["_appended_at"] = now
         # --day 是累积的拍摄日口径：能算正式 ID 时以它为准（CSV 内日期应与之一致）
+        # --day is the accumulation shooting-day basis: when a formal ID can be computed it wins
+        # (CSV dates should agree).
         generated = jd_asset_id(day, material_row_reel(row), material_row_clip(row))
         if generated:
             row["jdId"] = generated
@@ -1455,6 +2127,9 @@ def cmd_verify_hash(args, json_mode):
 # 规范：ASC MHL Specification v1.0（2022-03-15），XML version="2.0"、
 # 命名空间 urn:ASC:MHL:v2.0。支持算法 c4/md5/sha1/xxh128/xxh3/xxh64；
 # 目录哈希/roothash 为可选元素，本实现不生成（避免写错值误导互通工具）。
+# Spec: ASC MHL Specification v1.0 (2022-03-15), XML version="2.0", namespace urn:ASC:MHL:v2.0.
+# Algorithms c4/md5/sha1/xxh128/xxh3/xxh64; directory hash / roothash are optional and not
+# generated here (avoid wrong values misleading interop tools).
 MHL_NS = "urn:ASC:MHL:v2.0"
 MHL_CHAIN_NS = "urn:ASC:MHL:DIRECTORY:v2.0"
 MHL_ALGOS = ("c4", "md5", "sha1", "xxh128", "xxh3", "xxh64")
@@ -1480,7 +2155,9 @@ def _xxhash_module():
 
 
 def mhl_hash_file(path, algo):
-    """分块计算 ASC MHL 规范算法哈希；缺库明确报错（退出码 3）。"""
+    """分块计算 ASC MHL 规范算法哈希；缺库明确报错（退出码 3）。
+    Chunked hash with an ASC MHL algorithm; missing library errors explicitly (exit code 3).
+    """
     if algo in ("md5", "sha1"):
         h = hashlib.new(algo)
     elif algo == "c4":
@@ -1502,7 +2179,10 @@ def mhl_hash_file(path, algo):
 
 def _mhl_collect(root, exclude_abs=None):
     """收集清单范围文件：忽略 .DS_Store 与任意层 ascmhl 目录；
-    隐藏文件照常收录；符号链接（文件/目录）跳过并计数，不跟随。"""
+    隐藏文件照常收录；符号链接（文件/目录）跳过并计数，不跟随。
+    Collect files in manifest scope: ignore .DS_Store and ascmhl dirs at any depth; hidden files
+    included; symlinks (file/dir) skipped and counted, never followed.
+    """
     items, skipped = [], []
     for dirpath, dirnames, filenames in os.walk(root):
         keep = []
@@ -1613,7 +2293,11 @@ def _mhl_write_chain(chain_path, entries):
 
 def create_mhl(root, algo=None, process="in-place", out=None, force=False):
     """生成 ASC MHL v2.0 清单。out=None 时建/追加 ascmhl 历史并维护 chain；
-    已有历史时新一代按上一代记录标 verified/failed，新文件标 original。"""
+    已有历史时新一代按上一代记录标 verified/failed，新文件标 original。
+    Generate an ASC MHL v2.0 manifest. With out=None, create/append ascmhl history and maintain
+    the chain; with existing history, the new generation marks verified/failed against the
+    previous one and new files as original.
+    """
     if process not in ("in-place", "transfer"):
         raise CliError("--process 只支持 in-place 或 transfer", 2)
     if algo is None:
@@ -1656,6 +2340,8 @@ def create_mhl(root, algo=None, process="in-place", out=None, force=False):
                 actions[it["path"]] = "verified" if old[algo] == it["hash"] else "failed"
             else:
                 # 算法换了：用上一代可算的算法复算比对，定 verified/failed
+                # Algorithm changed: recompute with a previous-generation algorithm to decide
+                # verified/failed.
                 check_algo = next((a for a in ("md5", "sha1", "c4", "xxh64", "xxh3", "xxh128")
                                    if a in old and (a in ("md5", "sha1", "c4")
                                                     or _xxhash_module() is not None)), None)
@@ -1715,7 +2401,9 @@ def cmd_verify_mhl_create(args, json_mode):
 
 
 def parse_mhl(path, allow_empty=False):
-    """解析 ASC MHL v2.0（path+size 属性）与旧版 MHL（file/size 子元素）。"""
+    """解析 ASC MHL v2.0（path+size 属性）与旧版 MHL（file/size 子元素）。
+    Parse ASC MHL v2.0 (path+size attributes) and legacy MHL (file/size child elements).
+    """
     try:
         tree = ET.parse(path)
     except ET.ParseError as e:
@@ -1778,6 +2466,7 @@ def cmd_verify_mhl_check(args, json_mode):
     for e in entries:
         rel = e["file"]
         # 路径穿越防护：清单里的路径必须留在素材目录内
+        # Path-traversal guard: manifest paths must stay inside the material directory.
         norm = os.path.normpath(rel).replace(os.sep, "/")
         if os.path.isabs(rel) or norm == ".." or norm.startswith("../"):
             invalid.append(rel)
@@ -1893,6 +2582,10 @@ def analyzer_py_path():
 # 达芬奇脚本接口路径：与 Analyzer 顶部同口径。Studio 版 fusionscript.so 在
 # "DaVinci Resolve Studio.app" 下，不设 RESOLVE_SCRIPT_LIB 时 DaVinciResolveScript
 # 默认去普通版路径找，Studio 机器上 dlopen 直接失败（2026-12-18 作者 Mac 实测）。
+# DaVinci scripting path: same basis as the Analyzer header. Studio's fusionscript.so lives under
+# "DaVinci Resolve Studio.app"; without RESOLVE_SCRIPT_LIB, DaVinciResolveScript looks in the
+# free-edition path and dlopen fails outright on Studio machines (verified on the author's Mac,
+# 2026-12-18).
 RESOLVE_SCRIPT_API_DEFAULT = ("/Library/Application Support/Blackmagic Design/"
                               "DaVinci Resolve/Developer/Scripting")
 RESOLVE_LIB_CANDIDATES = [
@@ -1908,7 +2601,11 @@ RESOLVE_MODULES_CANDIDATES = [
 
 def pick_resolve_lib(environ=None, exists=os.path.exists):
     """选 fusionscript.so：已有环境变量且指向存在路径时尊重它，否则候选 Studio 优先取存在的。
-    返回 (路径或 None, 来源说明或 None)。纯函数，不改环境。"""
+    返回 (路径或 None, 来源说明或 None)。纯函数，不改环境。
+    Pick fusionscript.so: respect an existing env var pointing at a real path, else prefer an
+    existing Studio candidate. Returns (path or None, source note or None). Pure function, no
+    env changes.
+    """
     env = os.environ if environ is None else environ
     cur = env.get("RESOLVE_SCRIPT_LIB")
     if cur and exists(cur):
@@ -1922,7 +2619,11 @@ def pick_resolve_lib(environ=None, exists=os.path.exists):
 def setup_resolve_script_env(environ=None, exists=os.path.exists, path_list=None):
     """import DaVinciResolveScript 前设置 RESOLVE_SCRIPT_API / RESOLVE_SCRIPT_LIB 并把
     Modules 目录加进 sys.path。已有环境变量指向存在路径时尊重它，指向不存在路径时纠正。
-    返回实际采用的 api/modules/lib 及候选清单，供报错时说清尝试过什么。"""
+    返回实际采用的 api/modules/lib 及候选清单，供报错时说清尝试过什么。
+    Before importing DaVinciResolveScript, set RESOLVE_SCRIPT_API / RESOLVE_SCRIPT_LIB and add
+    Modules to sys.path. Respect env vars pointing at real paths; correct ones pointing nowhere.
+    Returns the adopted api/modules/lib and candidate list so errors can say what was tried.
+    """
     env = os.environ if environ is None else environ
     api_env = env.get("RESOLVE_SCRIPT_API")
     api = api_env if (api_env and exists(api_env)) else RESOLVE_SCRIPT_API_DEFAULT
@@ -1960,6 +2661,7 @@ def load_analyzer_module():
     if not os.path.isfile(path):
         raise CliError("Analyzer 引擎文件不存在：%s" % path, 3)
     # 无 GUI 加载：stub 掉 tkinter / PIL.ImageTk / 达芬奇脚本模块
+    # Headless loading: stub tkinter / PIL.ImageTk / DaVinci scripting modules.
     try:
         import tkinter  # noqa: F401
     except Exception:
@@ -2024,7 +2726,9 @@ def backups_dir():
 
 
 def state_files():
-    """状态目录下除 backups/ 外的全部文件（相对路径）。"""
+    """状态目录下除 backups/ 外的全部文件（相对路径）。
+    All files under the state directory except backups/ (relative paths).
+    """
     root = state_dir()
     out = []
     if not os.path.isdir(root):
@@ -2103,6 +2807,7 @@ def cmd_backup_restore(args, json_mode):
         if name.startswith("/") or ".." in name.split("/"):
             raise CliError("备份含不安全路径，拒绝恢复：%s" % name, 4)
     # 恢复前自动留当前状态副本
+    # Snapshot current state before restoring.
     os.makedirs(backups_dir(), exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     pre = os.path.join(backups_dir(), "pre-restore-%s.zip" % stamp)
@@ -2112,6 +2817,7 @@ def cmd_backup_restore(args, json_mode):
         pre = os.path.join(backups_dir(), "pre-restore-%s-%d.zip" % (stamp, n))
     make_backup_zip(pre)
     # 清掉当前状态（backups/ 除外）再解压
+    # Clear current state (except backups/), then extract.
     root = state_dir()
     for rel in state_files():
         os.remove(os.path.join(root, rel))
@@ -2130,6 +2836,7 @@ def cmd_backup_restore(args, json_mode):
 
 
 # ---------------- rename 命令 ----------------
+# rename commands
 
 RULE_VALUE_OPTS = {
     "--prefix": "prefix", "--suffix": "suffix",
@@ -2187,6 +2894,7 @@ def cmd_rename_plan(args, json_mode):
     if not isinstance(count_start, int):
         raise CliError("count_start 必须是整数", 2)
     # pos_start/pos_end 在 NamingRule 里是字符串
+    # pos_start/pos_end are strings in NamingRule.
     for f in ("pos_start", "pos_end"):
         if f in rule_data:
             rule_data[f] = str(rule_data[f])
@@ -2275,6 +2983,8 @@ def cmd_rename_apply(args, json_mode):
         dst = os.path.abspath(x["dst"])
         if os.path.lexists(dst) and dst not in srcs:
             # 大小写改名时 dst 与 src 是同一文件，lexists 为真但不算占用
+            # Case-only rename: dst is the same file as src; lexists is true but not an
+            # occupation.
             try:
                 same = os.path.samefile(x["src"], dst)
             except OSError:
@@ -2282,6 +2992,7 @@ def cmd_rename_apply(args, json_mode):
             if not same:
                 raise CliError("目标已被占用，拒绝执行：%s" % dst, 4)
     # 先确保撤销日志可写，再动文件
+    # Make sure the undo log is writable before touching files.
     os.makedirs(state_dir(), exist_ok=True)
     mod = load_rename_module()
     planned = [mod.PlannedRename(src=x["src"], dst=x["dst"],
@@ -2363,6 +3074,7 @@ def cmd_rename_history(args, json_mode):
 
 
 # ---------------- jobs 任务记录 ----------------
+# jobs task records
 
 _last_emit = {}
 
@@ -2381,7 +3093,7 @@ def _job_append(record):
         with open(jobs_path(), "a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
     except Exception:
-        pass  # 记录失败不拖垮命令本身
+        pass  # 记录失败不拖垮命令本身 / Recording failure must not sink the command itself.
 
 
 def job_start(command, argv):
@@ -2406,7 +3118,9 @@ def job_finish(job_id, exit_code):
 
 
 def load_jobs():
-    """折叠 jobs.jsonl 的 start/finish/cancel 事件成任务列表（新→旧）。"""
+    """折叠 jobs.jsonl 的 start/finish/cancel 事件成任务列表（新→旧）。
+    Fold jobs.jsonl start/finish/cancel events into a task list (newest first).
+    """
     jobs = {}
     order = []
     p = jobs_path()
@@ -2774,6 +3488,7 @@ def cmd_day_show(args, json_mode):
 
 
 # ---------------- SKILL.md 自动生成 ----------------
+# SKILL.md auto-generation
 
 SKILL_HEADER = """# J-DIT CLI — Agent 技能说明
 
@@ -2794,6 +3509,8 @@ SKILL_HEADER = """# J-DIT CLI — Agent 技能说明
 - 调用一律带 `--json`，stdout 只解析一个 JSON 对象 `{{ok, command, result|error}}`；
   业务异常（退出码 1）时 result 里仍有完整清单，error 说明原因。
 - 每条命令自动留任务记录；查刚才跑了什么用 `jdit jobs list/status <id> --json`。
+- 界面语言：默认中文，`--lang en` 或环境变量 `JDIT_LANG=en` 切英文（help/capabilities/
+  schema/错误提示）；--json 键名、枚举值、退出码不随语言变。英文版见 cli/SKILL.en.md。
 
 ## 退出码怎么处理
 
@@ -2837,19 +3554,113 @@ SKILL_HEADER = """# J-DIT CLI — Agent 技能说明
   只处理它们导出/导入的文件（resolve-current 走官方脚本接口只读当前帧，不控制界面）。
 """
 
+SKILL_HEADER_EN = """# J-DIT CLI — Agent Skill Guide
 
-def generate_skill_md():
-    lines = [SKILL_HEADER.format(version=VERSION, phase=PHASE, count=len(COMMANDS)),
-             "\n## 命令表（注册表生成）\n"]
+<!-- Generated by `jdit skill export` from the COMMANDS registry in cli/jdit.py;
+     do not edit by hand. Change the registry first, then regenerate.
+     Version {version} ({phase}), {count} commands. Chinese edition: cli/SKILL.md. -->
+
+For any AI agent (Muse / Claude Code / Codex / Trae / Qoder etc.) calling J-DIT.
+The registry of record is `jdit capabilities --json`; this file stays in sync with it.
+Look up one command with `jdit schema <command> --json`.
+
+## Ground rules
+
+- Humans only judge and confirm; repetitive work goes to tools and agents.
+- Produce results/lists first at every step, then wait for human confirmation; never skip ahead.
+- Surface anomalies as a list for a human to decide who handles them; when there are
+  few, a human is faster — do not grab the work.
+- Original files are read-only; outputs are new files. One day package per day, outputs
+  go into the matching day folder (`jdit project init/open`,
+  `jdit day create --date YYYY-MM-DD` build the structure).
+- Always pass `--json`; parse exactly one JSON object from stdout,
+  `{{ok, command, result|error}}`. On a business anomaly (exit code 1) result still
+  carries the full list and error explains why.
+- Every command records a job; check what just ran with `jdit jobs list/status <id> --json`.
+- Language: Chinese by default; `--lang en` or env `JDIT_LANG=en` switches help,
+  capabilities, schema and error messages to English. JSON keys, enum values and
+  exit codes never change with language.
+
+## Exit codes
+
+| Code | Meaning | Agent action |
+|---|---|---|
+| 0 | Success | Report the result, move to the next step |
+| 1 | Business anomaly (unmatched / verify failed / plan conflicts / batch analysis failures) | Hand the list in result to a human and stop |
+| 2 | Bad parameters | Check parameters and retry; do not guess |
+| 3 | File not found / unsupported format / engine error / Resolve not connected | Report the error verbatim and stop |
+| 4 | Conflict needs a human (overwrite refused / plan conflicts / plan tampered / undo occupied / cancelling a finished job) | Hand it to a human; do not add `--force` unless a human explicitly agrees |
+
+## Key conventions (beyond the command table)
+
+- Before merging sheets, run `sheets inspect` to probe column recognition. Handwritten
+  scanned PDFs cannot be passed directly; transcribe to CSV/XLSX first and mark
+  uncertain spots with (?). Never delete or rename unmatched items automatically.
+- Run the Silverstack import only after a human confirms the merge. Camera parameters
+  stay in their own columns, never folded into Comment (the engine guarantees this;
+  do not re-process the CSV to fold them back). Unmatched rows still exit 1 with a list.
+- The material index accumulates day by day and goes to production at wrap;
+  **it is not an OK selection — never filter OK takes from it** (the OK list is the
+  separate `sheets export ok-list` command and output).
+- verify is only for small-file copy checks and MHL re-checks; media verification is
+  Silverstack's job. Extra files in the target also fail. Unsupported MHL hash
+  algorithms are listed under unsupported — never treat them as passed.
+- Batch rename is two-phase: `rename plan` produces the plan and conflict list, a human
+  explicitly agrees, then `rename apply --plan`. `rename undo` reverts a whole batch.
+  Never hand-edit a plan file.
+- analyze without numpy/Pillow exits 3 and says what is missing; report it instead of
+  forcing a run. `analyze resolve-current` needs Resolve open with a project/timeline;
+  if it cannot connect it exits 3 — have a human export a still and use `analyze image`.
+- backup restore changes state: get human confirmation first (a pre-restore backup is
+  kept automatically).
+- MCP clients: `jdit mcp serve` (stdio; tools merge_sheets / material_index_export /
+  verify_files / silverstack_export, same engine as the CLI).
+
+## Prohibited
+
+- Do not draft the daily report (a human writes it).
+- No screenshot checking.
+- Do not filter OK takes from the material index.
+- Original files are read-only: never overwrite original script/camera sheets or
+  Silverstack exports; overwriting existing outputs needs human agreement before `--force`.
+- Proxy specs are not preset in the CLI; a human sets them in Resolve per editorial
+  requirements. Agents do not preset them.
+- Syncing (conforming) goes through Resolve auto-sync + ResolveMCP checks; the J-DIT CLI
+  does not conform. Script sheets do not annotate sound sync; do not assume they do.
+- Silverstack / DaVinci Resolve / QTAKE are closed-source; do not try to drive their UIs
+  from the CLI. Only process files they export/import (resolve-current reads the current
+  frame via the official scripting interface; it does not drive the UI).
+"""
+
+
+def generate_skill_md(lang="zh"):
+    header = SKILL_HEADER_EN if lang == "en" else SKILL_HEADER
+    lines = [header.format(version=VERSION, phase=PHASE, count=len(COMMANDS)),
+             "\n## Command table (generated from the registry)\n" if lang == "en"
+             else "\n## 命令表（注册表生成）\n"]
     for c in COMMANDS:
-        lines.append("### `jdit %s` [%s]\n" % (c["name"], c["risk"]))
-        lines.append("%s\n" % c["description"])
-        lines.append("- 用法：`%s`" % c["usage"])
-        if c["params"]:
-            lines.append("- 参数：" + "；".join(
-                "`%s`%s %s" % (p["name"], "（必填）" if p["required"] else "", p["description"])
-                for p in c["params"]))
-        lines.append("- 输出：%s\n" % ", ".join("`%s`" % o for o in c["output"]))
+        if lang == "en":
+            lines.append("### `jdit %s` [%s]\n" % (c["name"], RISK_EN.get(c["risk"], c["risk"])))
+            lines.append("%s\n" % (c.get("description_en") or c["description"]))
+            usage = c["usage"]
+            for zh, en in USAGE_PLACEHOLDERS_EN.items():
+                usage = usage.replace(zh, en)
+            lines.append("- Usage: `%s`" % usage)
+            if c["params"]:
+                lines.append("- Parameters: " + "; ".join(
+                    "`%s`%s %s" % (p["name"], " (required)" if p["required"] else "",
+                                   p.get("description_en") or p["description"])
+                    for p in c["params"]))
+            lines.append("- Output: %s\n" % ", ".join("`%s`" % o for o in c["output"]))
+        else:
+            lines.append("### `jdit %s` [%s]\n" % (c["name"], c["risk"]))
+            lines.append("%s\n" % c["description"])
+            lines.append("- 用法：`%s`" % c["usage"])
+            if c["params"]:
+                lines.append("- 参数：" + "；".join(
+                    "`%s`%s %s" % (p["name"], "（必填）" if p["required"] else "", p["description"])
+                    for p in c["params"]))
+            lines.append("- 输出：%s\n" % ", ".join("`%s`" % o for o in c["output"]))
     return "\n".join(lines)
 
 
@@ -2857,16 +3668,26 @@ def cmd_skill_export(args, json_mode):
     opts, flags, pos = parse_opts(args, {"--out"}, {"--force"})
     if pos:
         raise CliError("多余参数：%s" % " ".join(pos), 2)
-    out = prepare_out(opts.get("--out") or os.path.join(ROOT, "cli", "SKILL.md"),
-                      "--force" in flags)
-    text = generate_skill_md()
+    out = abspath(opts.get("--out") or os.path.join(ROOT, "cli", "SKILL.md"))
+    if out.endswith(".en.md"):
+        out, out_en = out[:-len(".en.md")] + ".md", out
+    elif out.endswith(".md"):
+        out_en = out[:-len(".md")] + ".en.md"
+    else:
+        out_en = out + ".en.md"
+    out = prepare_out(out, "--force" in flags)
+    out_en = prepare_out(out_en, "--force" in flags)
+    text, text_en = generate_skill_md("zh"), generate_skill_md("en")
     with open(out, "w", encoding="utf-8") as f:
         f.write(text)
-    result = {"out": out, "commands": len(COMMANDS), "version": VERSION,
-              "bytes": len(text.encode("utf-8"))}
+    with open(out_en, "w", encoding="utf-8") as f:
+        f.write(text_en)
+    result = {"out": out, "out_en": out_en, "commands": len(COMMANDS),
+              "version": VERSION, "bytes": len(text.encode("utf-8")),
+              "bytes_en": len(text_en.encode("utf-8"))}
     return emit("skill export", 0, json_mode, result=result,
-                human="SKILL.md 已由注册表生成（%d 条命令，%d 字节）：%s"
-                      % (len(COMMANDS), result["bytes"], out))
+                human="SKILL.md 与 SKILL.en.md 已由注册表生成（%d 条命令）：%s / %s"
+                      % (len(COMMANDS), out, out_en))
 
 
 # ---------------- analyze batch / resolve-current ----------------
@@ -2875,7 +3696,9 @@ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 
 
 def analyze_rgb(mod, rgb, profile_key, detected):
-    """对 float RGB 数组（0-1）跑 Analyzer 纯逻辑，返回结构化结果（不含 file）。"""
+    """对 float RGB 数组（0-1）跑 Analyzer 纯逻辑，返回结构化结果（不含 file）。
+    Run Analyzer pure logic on a float RGB array (0-1); return structured result (no file key).
+    """
     profile = mod.PROFILES[profile_key]
     zones, hist, masks, luma = mod.analyze_frame(rgb, profile)
     exposure = mod.measure_exposure(luma, profile)
@@ -3002,8 +3825,11 @@ def cmd_analyze_resolve_current(args, json_mode):
         raise CliError("多余参数：%s" % " ".join(pos), 2)
     # 先找真实的达芬奇脚本模块（官方接口）；找不到明确报错，不用 stub 冒充。
     # import 前必须先设 RESOLVE_SCRIPT_LIB（Studio 优先），否则模块默认找普通版路径。
+    # Find the real DaVinci scripting module (official API) first; if missing, error explicitly,
+    # never pass off a stub. RESOLVE_SCRIPT_LIB must be set before import (Studio first), else the
+    # module defaults to the free-edition path.
     if isinstance(sys.modules.get("DaVinciResolveScript"), _StubModule):
-        del sys.modules["DaVinciResolveScript"]  # stub 不能冒充真实模块
+        del sys.modules["DaVinciResolveScript"]  # stub 不能冒充真实模块 / A stub must not pass as the real module.
     setup = setup_resolve_script_env()
     try:
         import DaVinciResolveScript  # noqa: F401
@@ -3050,6 +3876,7 @@ def cmd_analyze_resolve_current(args, json_mode):
 
 
 # ---------------- 入口 ----------------
+# entry point
 
 USAGE = """J-DIT CLI %s（P2）
 用法：jdit <命令> [参数] [--json]
@@ -3061,16 +3888,37 @@ USAGE = """J-DIT CLI %s（P2）
       analyze profiles / image / batch / resolve-current
       backup create / restore / list
       rename plan / rename apply / rename undo / rename history
-详细：jdit capabilities""" % VERSION
+详细：jdit capabilities
+语言：--lang zh|en（默认 zh，环境变量 JDIT_LANG 可设，--lang 优先）""" % VERSION
+
+USAGE_EN = """J-DIT CLI %s (P2)
+Usage: jdit <command> [options] [--json] [--lang zh|en]
+Commands: doctor / capabilities / schema <command> / changelog [--latest] / skill export / mcp serve
+      project init|open|status|list|show / day create|list|show / jobs list|status|cancel
+      sheets inspect / map save|list|show / merge / check / check-params / export silverstack|ok-list|drylab
+      material build / append / search / stats / export
+      verify compare / scan / hash / mhl create|parse|check / report
+      analyze profiles / image / batch / resolve-current
+      backup create / restore / list
+      rename plan / rename apply / rename undo / rename history
+Details: jdit capabilities
+Language: --lang zh|en (default zh; env JDIT_LANG also works, --lang wins)""" % VERSION
+
+
+def usage_text():
+    return USAGE_EN if LANG == "en" else USAGE
 
 
 def _main_inner(argv):
+    global LANG
+    LANG, argv = extract_lang(argv)
+    os.environ["JDIT_LANG"] = LANG
     json_mode = "--json" in argv
     args = [a for a in argv if a != "--json"]
     command = " ".join(args[:3]) if args else ""
     try:
         if not args or args[0] in ("-h", "--help", "help"):
-            print(USAGE)
+            print(usage_text())
             return 0 if args else 2
         if args[0] in ("--version", "-V", "version"):
             return emit("--version", 0, json_mode, result={"version": VERSION},
@@ -3175,16 +4023,25 @@ def _main_inner(argv):
             return cmd_analyze_batch(args[2:], json_mode)
         if args[:2] == ["analyze", "resolve-current"]:
             return cmd_analyze_resolve_current(args[2:], json_mode)
-        raise CliError("未知命令：%s\n%s" % (" ".join(args), USAGE), 2)
+        raise CliError(msg("unknown_command", name=" ".join(args), usage=usage_text()), 2)
     except CliError as e:
         # 命令名取已识别的最长前缀，便于 Agent 对号
+        # Command name = longest recognized prefix, so agents can match it.
         known = [c["name"] for c in COMMANDS if command.startswith(c["name"])]
         name = max(known, key=len) if known else (args[0] if args else "")
         return emit(name, e.code, json_mode, error=str(e))
 
 
 def main(argv):
+    global LANG
+    try:
+        LANG, argv = extract_lang(argv)
+    except ValueError as e:
+        return emit("", 2, "--json" in argv, error=str(e))
+    os.environ["JDIT_LANG"] = LANG
     # 每条命令留任务记录（mcp serve 是长驻服务进程，exec 后不返回，不记录）
+    # Record a job per command (mcp serve is a long-lived server that never returns after exec;
+    # not recorded).
     args = [a for a in argv if a != "--json"]
     if args[:2] == ["mcp", "serve"] or not args or args[0] in ("-h", "--help", "help"):
         return _main_inner(argv)

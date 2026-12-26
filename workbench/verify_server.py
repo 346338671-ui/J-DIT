@@ -30,6 +30,15 @@ J-DIT Workbench — 数据完整性校验后端
   Host 与 Origin。任意第三方网页无法再调用本地接口扫描文件系统。
 
 作者: Jamie
+J-DIT Workbench - data-integrity verification backend. Standalone HTTP service for filesystem
+scanning, xxHash3/MD5 hashing, MHL parsing and comparison. Three layers: (1) file count + byte
+size, (2) xxHash3 (10-15x faster than MD5), (3) MHL reading (existing Silverstack/ShotPut Pro
+MD5, zero compute). Endpoints: GET / static HTML (token injected), GET /ping health check, POST
+/api/select_folder, /api/scan, /api/compare (+status/result/cancel), /api/hash/start (+status),
+/api/mhl/parse, /api/mhl/create (all /api/* need the token). Security (v2.4+): binds 127.0.0.1
+only, /api/* requires the per-launch random token (X-JDIT-Token, injected only into pages this
+service serves), Host and Origin checked; third-party pages can no longer call the local API to
+scan the filesystem. Author: Jamie.
 """
 import os
 import sys
@@ -50,6 +59,7 @@ VERSION = "2.5"
 
 # ============================================================
 # 哈希引擎：优先 xxHash3（快 10-15 倍），fallback MD5
+# Hash engine: prefer xxHash3 (10-15x faster), fall back to MD5.
 # ============================================================
 try:
     import xxhash
@@ -62,6 +72,7 @@ _HASH_NAME = "xxHash3-128" if _HAS_XXHASH else "MD5"
 _HASH_ALGO = "xxh3_128" if _HAS_XXHASH else "md5"
 
 # MHL 里可能出现的哈希算法名 → 内部键
+# Hash algorithm names seen in MHL -> internal keys.
 _HASH_ALIASES = {
     "md5": "md5",
     "sha1": "sha1",
@@ -79,7 +90,10 @@ def normalize_hash_algo(name):
 
 
 def compute_hash_algo(filepath, algorithm=None, block_size=8 * 1024 * 1024):
-    """按指定算法分块算哈希。xxhash 不可用时 xxh* 抛错，由调用方决定降级。"""
+    """按指定算法分块算哈希。xxhash 不可用时 xxh* 抛错，由调用方决定降级。
+    Chunked hash with the given algorithm. When xxhash is unavailable, xxh* raises and the
+    caller decides on fallback.
+    """
     algo = normalize_hash_algo(algorithm) or _HASH_ALGO
     if algo == "xxh3_128":
         if not _HAS_XXHASH:
@@ -107,9 +121,12 @@ def compute_hash(filepath, block_size=8 * 1024 * 1024):
 
 # ============================================================
 # 配置
+# Configuration
 # ============================================================
 PORT = 8765
 # 本次启动的访问令牌：只注入本服务发出的页面，第三方网页拿不到
+# Per-launch access token: injected only into pages this service serves; third-party pages cannot
+# get it.
 API_TOKEN = os.environ.get("J_DIT_TOKEN") or secrets.token_urlsafe(32)
 _ALLOWED_HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}", f"[::1]:{PORT}"}
 _ALLOWED_ORIGINS = {f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}",
@@ -117,11 +134,13 @@ _ALLOWED_ORIGINS = {f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}",
 _MAX_BODY_BYTES = 1024 * 1024
 _MAX_BACKUP_BYTES = 16 * 1024 * 1024
 # 前端库本地化：libs/ 与 HTML 同目录，断网可用，不再依赖 CDN
+# Frontend libs localized: libs/ beside the HTML, works offline, no CDN.
 _LIB_WHITELIST = {
     'xlsx.full.min.js', 'pdf.min.js', 'pdf.worker.min.js',
     'jspdf.umd.min.js', 'jspdf.plugin.autotable.min.js', 'html2canvas.min.js',
 }
 # 项目数据自动备份目录（浏览器清缓存后可恢复）
+# Project-data auto-backup directory (recoverable after browser cache clears).
 if sys.platform == 'darwin':
     BACKUP_DIR = os.environ.get('J_DIT_BACKUP_DIR') or os.path.expanduser(
         '~/Library/Application Support/J-DIT Workbench/backups')
@@ -132,6 +151,7 @@ HTML_FILE = os.environ.get("J_DIT_HTML_FILE") or os.path.join(os.path.dirname(os
 LIBS_DIR = os.path.join(os.path.dirname(os.path.abspath(HTML_FILE)), 'libs')
 
 # 排除的文件名/目录名（macOS 隐藏文件 + 系统目录）
+# Excluded file/dir names (macOS hidden files + system dirs).
 EXCLUDE_NAMES = {
     ".DS_Store",
     ".Spotlight-V100",
@@ -154,6 +174,7 @@ return POSIX path of chosenFolder
 
 # ============================================================
 # 文件系统扫描
+# Filesystem scanning
 # ============================================================
 def scan_folder(root_path):
     """
@@ -172,12 +193,14 @@ def scan_folder(root_path):
         "total_size": 485632418816,
         "scan_time": 2.34
     }
+    Recursively scan a folder; return {root, files: {relpath: {size, mtime}}, total_count,
+    total_size, scan_time}.
     """
     start = time.time()
     files = {}
     total_count = 0
     total_size = 0
-    errors = []          # 不可读/不可访问项：必须上报，不能静默跳过后仍判 pass
+    errors = []          # 不可读/不可访问项：必须上报，不能静默跳过后仍判 pass / Unreadable/inaccessible entries must be reported, never silently skipped into a pass.
     root = os.path.abspath(root_path)
 
     def _on_walk_error(err):
@@ -187,6 +210,7 @@ def scan_folder(root_path):
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False,
                                                 onerror=_on_walk_error):
         # 过滤排除目录（原地修改 dirnames 阻止 os.walk 递归进去）
+        # Filter excluded dirs (mutate dirnames in place to stop os.walk descending).
         dirnames[:] = [d for d in dirnames
                        if d not in EXCLUDE_NAMES
                        and not any(d.startswith(p) for p in EXCLUDE_PREFIXES)]
@@ -194,9 +218,13 @@ def scan_folder(root_path):
         for fname in filenames:
             # MHL 是校验元数据而非素材本身：不参与文件比对（单独解析报告），
             # 否则两边 MHL 内容不同会被误报为数据差异
+            # MHL is verification metadata, not material: excluded from file comparison
+            # (parsed/reported separately), else differing MHL contents would be misreported as
+            # data differences.
             if fname.lower().endswith('.mhl'):
                 continue
             # 排除隐藏文件
+            # Exclude hidden files.
             if fname in EXCLUDE_NAMES:
                 continue
             if any(fname.startswith(p) for p in EXCLUDE_PREFIXES):
@@ -214,6 +242,8 @@ def scan_folder(root_path):
                 continue
 
             # 跳过设备文件、管道等非常规文件（符号链接不跟随，单独记录）
+            # Skip device files, pipes and other non-regular files (symlinks not followed,
+            # recorded separately).
             if os.path.islink(fullpath):
                 errors.append({"path": relpath, "error": "符号链接，未跟随校验"})
                 continue
@@ -239,10 +269,12 @@ def scan_folder(root_path):
 
 # ============================================================
 # 比对逻辑
+# Comparison logic
 # ============================================================
 def build_tree(src_files, tgt_files, smart_match=False):
     """
     构建源 vs 目标的合并树形结构（单目标，保留兼容）。
+    Build the merged source-vs-target tree (single target, compatibility kept).
     """
     return build_multi_tree(src_files, [tgt_files], smart_match)
 
@@ -263,11 +295,21 @@ def build_multi_tree(src_files, tgt_files_list, smart_match=False):
     - 文件夹先按 basename 精确匹配；若 basename 不同但内部文件签名完全一致，
       则按内容签名配对，target.name 记录目标实际文件夹名，并在前端显示为「⚠️名称不同」。
     - 文件夹的 status 由其子节点综合决定，不再因文件夹自身名称不同直接标记为 mismatch。
+    Build the merged source-vs-multiple-targets tree for side-by-side frontend comparison.
+    src_files: {relpath: {size,...}}; tgt_files_list: [{relpath: {size,...}}, ...]. Returns
+    [{name, type, src_size, targets: [{size, status, name}], children?}], status in
+    match|mismatch|missing_tgt|missing_src. Files match by exact basename (same name, compare
+    size). Folders match by basename first; if basenames differ but inner file signatures are
+    identical, pair by content signature, record the target's real folder name and show it as
+    name-different in the frontend. Folder status derives from children, not from its own name
+    difference.
     """
     n_targets = len(tgt_files_list)
 
     def _nested(files):
-        """把 flat 的相对路径映射转成嵌套 dict"""
+        """把 flat 的相对路径映射转成嵌套 dict
+        Turn a flat relative-path map into a nested dict.
+        """
         root = {}
         for relpath, info in files.items():
             parts = relpath.split("/")
@@ -285,7 +327,9 @@ def build_multi_tree(src_files, tgt_files_list, smart_match=False):
         return root
 
     def _folder_sig(node):
-        """文件夹内容签名：所有后代文件 basename 的 frozenset"""
+        """文件夹内容签名：所有后代文件 basename 的 frozenset
+        Folder content signature: frozenset of all descendant file basenames.
+        """
         sig = set()
         for name, info in node.items():
             if info.get("__is_file__"):
@@ -312,7 +356,9 @@ def build_multi_tree(src_files, tgt_files_list, smart_match=False):
             return "missing_src"
 
     def _merge(src_dict, tgt_dicts):
-        """递归合并 src_dict 与 n_targets 个目标 dict。"""
+        """递归合并 src_dict 与 n_targets 个目标 dict。
+        Recursively merge src_dict with n_targets target dicts.
+        """
         all_names = set(src_dict.keys())
         for td in tgt_dicts:
             all_names |= set(td.keys())
@@ -325,6 +371,7 @@ def build_multi_tree(src_files, tgt_files_list, smart_match=False):
         items = []
 
         # === 文件：按 basename 精确匹配 ===
+        # Files: exact basename match
         for name in sorted(file_names):
             src_info = src_dict.get(name)
             tgt_infos = [td.get(name) for td in tgt_dicts]
@@ -341,6 +388,8 @@ def build_multi_tree(src_files, tgt_files_list, smart_match=False):
 
         # === 文件夹：按 basename 优先匹配，签名兜底匹配 ===
         # 先建立每个目标文件夹的签名映射
+        # Folders: basename match first, signature fallback. Build each target folder's signature
+        # map first.
         tgt_sig_maps = []
         for ti in range(n_targets):
             sig_map = {}
@@ -352,6 +401,7 @@ def build_multi_tree(src_files, tgt_files_list, smart_match=False):
             tgt_sig_maps.append(sig_map)
 
         # 记录每个目标中哪些文件夹已经被配对
+        # Record which folders in each target are already paired.
         tgt_used = [set() for _ in range(n_targets)]
 
         for src_name in sorted(folder_names):
@@ -365,9 +415,11 @@ def build_multi_tree(src_files, tgt_files_list, smart_match=False):
             for ti in range(n_targets):
                 found = None
                 # 1) 同名匹配
+                # 1) same-name match
                 if src_name in tgt_dicts[ti]:
                     found = src_name
                 # 2) 签名匹配（找未使用的）
+                # 2) signature match (find an unused one)
                 elif src_sig in tgt_sig_maps[ti]:
                     available = [n for n in tgt_sig_maps[ti][src_sig] if n not in tgt_used[ti]]
                     if available:
@@ -384,6 +436,7 @@ def build_multi_tree(src_files, tgt_files_list, smart_match=False):
             tgt_totals = [sum(c["targets"][ti]["size"] or 0 for c in children) for ti in range(n_targets)]
 
             # 文件夹本层状态由子节点状态综合决定
+            # Folder status at this level derives from child statuses.
             tgt_statuses = []
             for ti in range(n_targets):
                 child_statuses = [c["targets"][ti]["status"] for c in children]
@@ -412,6 +465,7 @@ def build_multi_tree(src_files, tgt_files_list, smart_match=False):
             })
 
         # === 未配对的目标文件夹（源中没有）===
+        # Unpaired target folders (absent from source)
         for ti in range(n_targets):
             for tgt_name in sorted(tgt_dicts[ti].keys()):
                 if tgt_name in file_names or tgt_name in tgt_used[ti]:
@@ -453,6 +507,8 @@ def build_smart_merged_tree(src_files, tgt_files_list, src_name=None, tgt_names=
     """
     已废弃：保留函数签名以兼容旧代码，内部直接调用 build_multi_tree。
     智能匹配功能已移除，统一使用深度内容对比。
+    Deprecated: signature kept for old callers; delegates to build_multi_tree. Smart matching
+    removed; deep content comparison everywhere.
     """
     return build_multi_tree(src_files, tgt_files_list)
     if tgt_names is None:
@@ -473,7 +529,10 @@ def build_smart_merged_tree(src_files, tgt_files_list, src_name=None, tgt_names=
         return root
 
     def folder_sig(node):
-        """递归内容签名：所有文件 basename 的 frozenset（不含大小，仅按文件名配对）"""
+        """递归内容签名：所有文件 basename 的 frozenset（不含大小，仅按文件名配对）
+        Recursive content signature: frozenset of all file basenames (no sizes; pairing by name
+        only).
+        """
         sig = set()
         for name, info in node.items():
             if info.get("__is_file__"):
@@ -488,8 +547,12 @@ def build_smart_merged_tree(src_files, tgt_files_list, src_name=None, tgt_names=
 
     # 虚拟文件夹包装：如果根级只有文件（无子文件夹），包装成虚拟文件夹
     # 使其能与对方的子文件夹按内容签名配对
+    # Virtual-folder wrap: if the root holds only files (no subfolders), wrap them so they can
+    # pair with the other side's subfolders by content signature.
     def wrap_if_needed(root_dict, name):
-        """如果根级只有文件无文件夹，包装成虚拟文件夹"""
+        """如果根级只有文件无文件夹，包装成虚拟文件夹
+        Wrap root-level files (no folders) into a virtual folder.
+        """
         has_files = any(v.get("__is_file__") for v in root_dict.values())
         has_folders = any(not v.get("__is_file__") for v in root_dict.values())
         if has_files and not has_folders and root_dict:
@@ -552,6 +615,7 @@ def build_smart_merged_tree(src_files, tgt_files_list, src_name=None, tgt_names=
                 print(f"[SMART MATCH] 目标{ti} 文件夹签名: {names} → sig={set(sig)}")
 
         # 源文件夹逐个配对
+        # Pair source folders one by one.
         for src_name in sorted(src_folders_here.keys()):
             src_node = src_folders_here[src_name]
             src_sig = folder_sig(src_node.get("__children__", {}))
@@ -563,6 +627,7 @@ def build_smart_merged_tree(src_files, tgt_files_list, src_name=None, tgt_names=
                     available = [n for n in tgt_sig_maps[ti][src_sig] if n not in tgt_used[ti]]
                     if available:
                         # 优先配同名文件夹，没有才取第一个可用
+                        # Prefer the same-name folder; else take the first available.
                         same_name = [n for n in available if n == src_name]
                         found = same_name[0] if same_name else available[0]
                         tgt_used[ti].add(found)
@@ -594,6 +659,7 @@ def build_smart_merged_tree(src_files, tgt_files_list, src_name=None, tgt_names=
             })
 
         # 未配对的目标文件夹
+        # Unpaired target folders
         for ti in range(n_targets):
             for tgt_name in sorted(tgt_folders_here[ti].keys()):
                 if tgt_name in tgt_used[ti]:
@@ -637,6 +703,9 @@ def compare_lists(source, target):
         "mismatch_count": N,
         "tree": [...],             # 合并树形结构（左右对比用）
     }
+    Compare source and target file lists. Returns {match (same size), size_mismatch,
+    missing_in_target, extra_in_target, match_count, mismatch_count, tree (merged tree for
+    side-by-side view)}.
     """
     src_files = source["files"]
     tgt_files = target["files"]
@@ -674,6 +743,7 @@ def compare_lists(source, target):
                 elif (src_info.get("hash") and tgt_info.get("hash")
                       and src_info["hash"].lower() != tgt_info["hash"].lower()):
                     # 同大小但内容不同：必须算差异，绝不能判 pass
+                    # Same size, different content: must count as a difference, never a pass.
                     entry["hash_match"] = False
                     hash_mismatch.append(entry)
                 else:
@@ -716,6 +786,7 @@ def compare_lists(source, target):
 
 # ============================================================
 # MHL 解析（Media Hash List，XML 格式）
+# MHL parsing (Media Hash List, XML)
 # ============================================================
 def _local_tag(elem):
     return elem.tag.rsplit('}', 1)[-1].lower() if isinstance(elem.tag, str) else ''
@@ -738,7 +809,10 @@ def _normalize_mhl_path(raw, mhl_dir):
 
 
 def parse_mhl(mhl_path):
-    """解析 MHL（兼容命名空间、<hash>+<hashfunction> 与 <md5>/<xxh64> 等标签写法）。"""
+    """解析 MHL（兼容命名空间、<hash>+<hashfunction> 与 <md5>/<xxh64> 等标签写法）。
+    Parse MHL (tolerates namespaces and both <hash>+<hashfunction> and <md5>/<xxh64>-style
+    tags).
+    """
     import xml.etree.ElementTree as ET
     try:
         root_elem = ET.parse(mhl_path).getroot()
@@ -768,12 +842,14 @@ def parse_mhl(mhl_path):
             except ValueError:
                 info['size'] = None
         # 写法一：<hash>值</hash><hashfunction>md5</hashfunction>
+        # Form one: <hash>value</hash><hashfunction>md5</hashfunction>
         if children.get('hash'):
             info['hash'] = children['hash'].lower()
             info['hash_function'] = normalize_hash_algo(
                 children.get('hashfunction')) or 'md5'
         else:
             # 写法二：<md5>值</md5> / <xxh64>值</xxh64> 等
+            # Form two: <md5>value</md5> / <xxh64>value</xxh64> etc.
             for tag, value in children.items():
                 algo = normalize_hash_algo(tag)
                 if algo and value:
@@ -788,6 +864,7 @@ def parse_mhl(mhl_path):
 
 # ============================================================
 # ASC MHL v2.0 生成（与 CLI verify mhl create 同口径）
+# ASC MHL v2.0 generation (same basis as CLI verify mhl create)
 # ============================================================
 MHL_NS = "urn:ASC:MHL:v2.0"
 MHL_CHAIN_NS = "urn:ASC:MHL:DIRECTORY:v2.0"
@@ -857,7 +934,9 @@ def _iso_local(ts=None):
 
 
 def create_mhl_history(root, algo=None, process="in-place"):
-    """在 root/ascmhl 建/追加 ASC MHL v2.0 历史，维护 ascmhl_chain.xml。"""
+    """在 root/ascmhl 建/追加 ASC MHL v2.0 历史，维护 ascmhl_chain.xml。
+    Create/append ASC MHL v2.0 history under root/ascmhl; maintain ascmhl_chain.xml.
+    """
     import xml.etree.ElementTree as ET
     if process not in ("in-place", "transfer"):
         raise ValueError("process 只支持 in-place 或 transfer")
@@ -903,6 +982,7 @@ def create_mhl_history(root, algo=None, process="in-place"):
             parsed = parse_mhl(prev_path)
             for rel, info in (parsed.get("files") or {}).items():
                 # parse_mhl 只留一种算法；够定 verified/failed
+                # parse_mhl keeps one algorithm; enough to decide verified/failed.
                 algo_key = {"xxh3_128": "xxh128"}.get(info.get("hash_function"),
                                                        info.get("hash_function"))
                 if algo_key and info.get("hash"):
@@ -981,7 +1061,9 @@ def create_mhl_history(root, algo=None, process="in-place"):
 
 
 def find_mhl_files(folder_path):
-    """在文件夹中查找全部 MHL 文件（排序保证结果稳定）。"""
+    """在文件夹中查找全部 MHL 文件（排序保证结果稳定）。
+    Find all MHL files in a folder (sorted for stable results).
+    """
     mhl_files = []
     for dirpath, dirnames, filenames in os.walk(folder_path):
         dirnames[:] = [d for d in dirnames
@@ -994,7 +1076,9 @@ def find_mhl_files(folder_path):
 
 
 def apply_mhl_hashes(scan, folder_path):
-    """合并文件夹内全部 MHL，把哈希填入 scan；返回 (mhl文件数, 命中文件数, 错误列表)。"""
+    """合并文件夹内全部 MHL，把哈希填入 scan；返回 (mhl文件数, 命中文件数, 错误列表)。
+    Merge all MHLs in a folder into the scan hashes; return (MHL count, files hit, error list).
+    """
     mhl_files = find_mhl_files(folder_path)
     merged, errors = {}, []
     for mhl_path in mhl_files:
@@ -1002,6 +1086,7 @@ def apply_mhl_hashes(scan, folder_path):
         if result.get('error'):
             errors.append({'path': mhl_path, 'error': result['error']})
         # MHL 内的相对路径以 MHL 所在目录为基准，换算到扫描根目录基准
+        # MHL relative paths are relative to the MHL's directory; rebase to the scan root.
         mhl_dir = os.path.dirname(os.path.abspath(mhl_path))
         prefix = os.path.relpath(mhl_dir, scan['root']).replace(os.sep, '/')
         for relpath, info in result.get('files', {}).items():
@@ -1026,6 +1111,11 @@ def ensure_pair_hashes(src_scan, tgt_scan, mode, progress=None, cancelled=None):
           两边重算 MD5；两边都没有则按默认算法算（等同 full）。
     progress(done_files, total_files, done_bytes, current_path) 可选回调。
     返回实际现场计算的文件数。
+    Fill in comparable hashes for same-size file pairs. full: compute the default algorithm on
+    both sides. mhl: prefer existing MHL hashes; compute the missing side with the other side's
+    algorithm; differing algorithms -> recompute MD5 on both; neither side -> default algorithm
+    (like full). Optional progress(done_files, total_files, done_bytes, current_path) callback.
+    Returns files actually computed.
     """
     pairs = []
     for relpath, src_info in src_scan['files'].items():
@@ -1034,6 +1124,7 @@ def ensure_pair_hashes(src_scan, tgt_scan, mode, progress=None, cancelled=None):
             pairs.append(relpath)
 
     # 先规划每个文件要算的算法，避免重复计算同一文件
+    # Plan each file's algorithm first to avoid computing the same file twice.
     plan = {}  # (side, relpath) -> algo
     for relpath in pairs:
         s = src_scan['files'][relpath]
@@ -1052,6 +1143,8 @@ def ensure_pair_hashes(src_scan, tgt_scan, mode, progress=None, cancelled=None):
             plan[('src', relpath)] = t_algo
         else:
             # 两边都没有，或算法不同：统一重算（算法不同用 MD5 保证可比）
+            # Neither side has one, or algorithms differ: recompute uniformly (MD5 when algorithms
+            # differ, to stay comparable).
             algo = 'md5' if (s_algo and t_algo) else _HASH_ALGO
             plan[('src', relpath)] = algo
             plan[('tgt', relpath)] = algo
@@ -1081,10 +1174,14 @@ def ensure_pair_hashes(src_scan, tgt_scan, mode, progress=None, cancelled=None):
 
 # ============================================================
 # 比对执行（同步与异步共用同一逻辑，保证结论一致）
+# Comparison execution (sync and async share one logic, same verdict)
 # ============================================================
 def perform_compare(src_path, tgt_paths, mode, progress=None, cancelled=None):
     """mode: size | full | mhl。返回与旧版兼容的结果 dict，并新增
-    verify_mode / verified_level / hash_mismatch / scan_errors 等字段。"""
+    verify_mode / verified_level / hash_mismatch / scan_errors 等字段。
+    mode: size | full | mhl. Returns the legacy-compatible result dict plus verify_mode /
+    verified_level / hash_mismatch / scan_errors etc.
+    """
     if mode not in ('size', 'full', 'mhl'):
         mode = 'size'
     def report(phase, done=0, total=0, done_bytes=0, current=''):
@@ -1129,7 +1226,7 @@ def perform_compare(src_path, tgt_paths, mode, progress=None, cancelled=None):
         if diff['mismatch_count'] > 0:
             status = 'fail'
         elif scan_error_count > 0 or src_scan['error_count'] > 0:
-            status = 'warning'   # 有文件没验到，不能判 pass
+            status = 'warning'   # 有文件没验到，不能判 pass / Some files were not verified; cannot pass.
         else:
             status = 'pass'
         target_results.append({
@@ -1196,7 +1293,10 @@ def perform_compare(src_path, tgt_paths, mode, progress=None, cancelled=None):
 
 
 class CompareJob:
-    """后台比对任务：大容量哈希校验不阻塞 HTTP 请求，可查进度、可取消。"""
+    """后台比对任务：大容量哈希校验不阻塞 HTTP 请求，可查进度、可取消。
+    Background comparison job: large hash verification without blocking HTTP; progress
+    queryable, cancellable.
+    """
     def __init__(self):
         self._lock = threading.Lock()
         self.active = False
@@ -1267,9 +1367,12 @@ _compare_job = CompareJob()
 
 # ============================================================
 # 哈希计算任务管理（后台线程 + 进度查询）
+# Hash job management (background thread + progress)
 # ============================================================
 class HashJob:
-    """后台哈希计算任务"""
+    """后台哈希计算任务
+    Background hash-computation job
+    """
     
     def __init__(self):
         self.active = False
@@ -1309,6 +1412,7 @@ def run_hash_job(root_path, file_list, algorithm=None):
     后台线程：对 file_list 中的文件计算哈希。
     
     file_list: [{"path": "rel/path", "size": N}, ...]
+    Background thread: hash the files in file_list ([{"path": "rel/path", "size": N}, ...]).
     """
     global _hash_job
     
@@ -1358,9 +1462,12 @@ def run_hash_job(root_path, file_list, algorithm=None):
 
 # ============================================================
 # 文件夹选择（macOS osascript）
+# Folder picker (macOS osascript)
 # ============================================================
 def select_folder():
-    """通过 macOS 原生对话框选择文件夹"""
+    """通过 macOS 原生对话框选择文件夹
+    Pick a folder via the native macOS dialog.
+    """
     try:
         result = subprocess.run(
             ["osascript", "-e", FOLDER_PICKER_SCRIPT],
@@ -1368,6 +1475,7 @@ def select_folder():
         )
         if result.returncode == 0:
             # osascript 返回的路径可能带引号或换行
+            # osascript paths may carry quotes or newlines.
             path = result.stdout.strip().strip('"').strip("'")
             if path and os.path.isdir(path):
                 return path
@@ -1378,9 +1486,12 @@ def select_folder():
 
 # ============================================================
 # 格式化工具
+# Formatting helpers
 # ============================================================
 def format_size(bytes_val):
-    """字节数 → 人类可读"""
+    """字节数 → 人类可读
+    Bytes -> human-readable
+    """
     if bytes_val is None:
         return "—"
     if bytes_val == 0:
@@ -1392,7 +1503,9 @@ def format_size(bytes_val):
     return f"{bytes_val:.1f} EB"
 
 def format_duration(seconds):
-    """秒 → 人类可读"""
+    """秒 → 人类可读
+    Seconds -> human-readable
+    """
     if seconds < 1:
         return f"{seconds:.3f}秒"
     if seconds < 60:
@@ -1408,6 +1521,7 @@ def format_duration(seconds):
 
 # ============================================================
 # HTTP 服务
+# HTTP service
 # ============================================================
 class VerifyHandler(BaseHTTPRequestHandler):
 
@@ -1415,6 +1529,7 @@ class VerifyHandler(BaseHTTPRequestHandler):
         pass
 
     # ---------- 安全：Host / Origin / 令牌 ----------
+    # Security: Host / Origin / token
     def _host_origin_ok(self):
         host = (self.headers.get('Host') or '').strip().lower()
         if host not in _ALLOWED_HOSTS:
@@ -1429,7 +1544,9 @@ class VerifyHandler(BaseHTTPRequestHandler):
         return hmac.compare_digest(supplied, API_TOKEN)
 
     def _guard(self, require_token=True):
-        """返回 True 表示放行；否则已发送错误响应。"""
+        """返回 True 表示放行；否则已发送错误响应。
+        True means allowed; otherwise an error response was already sent.
+        """
         if not self._host_origin_ok():
             self._send_json({'error': 'forbidden origin/host'}, 403)
             return False
@@ -1461,7 +1578,9 @@ class VerifyHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _read_body(self, max_bytes=_MAX_BODY_BYTES):
-        """返回 dict；请求体过大或 JSON 无效时返回 None。"""
+        """返回 dict；请求体过大或 JSON 无效时返回 None。
+        Return a dict; None when the body is too large or JSON invalid.
+        """
         try:
             length = int(self.headers.get('Content-Length', 0))
         except ValueError:
@@ -1479,6 +1598,7 @@ class VerifyHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         # 同源页面不需要 CORS；跨源预检一律不放行
+        # Same-origin pages need no CORS; cross-origin preflight never allowed.
         if not self._host_origin_ok():
             self._send_json({'error': 'forbidden origin/host'}, 403)
             return
@@ -1498,6 +1618,7 @@ class VerifyHandler(BaseHTTPRequestHandler):
                 with open(HTML_FILE, 'r', encoding='utf-8') as f:
                     html = f.read()
                 # 注入本次启动的令牌，页面调用 /api/* 时携带
+                # Inject this launch's token; the page sends it on /api/* calls.
                 inject = f'<script>window.__JDIT_TOKEN__="{API_TOKEN}";</script>'
                 if '__JDIT_TOKEN__' in html and 'window.__JDIT_TOKEN__' not in html:
                     html = html.replace('__JDIT_TOKEN__', API_TOKEN)
@@ -1690,6 +1811,7 @@ class VerifyHandler(BaseHTTPRequestHandler):
                 self._send_json({'error': '备份数据为空或格式无效'}, 400)
                 return
             # 只接受本应用的 localStorage 键，防止任意文件写入滥用
+            # Only this app's localStorage keys accepted, preventing arbitrary-file-write abuse.
             clean = {k: v for k, v in data.items()
                      if isinstance(k, str) and isinstance(v, str)
                      and (k.startswith('scriptmerge_') or k.startswith('sm_'))}
@@ -1707,6 +1829,7 @@ class VerifyHandler(BaseHTTPRequestHandler):
                         json.dump(payload, f, ensure_ascii=False)
                     os.replace(tmp_path, os.path.join(BACKUP_DIR, name))
                 # 只保留最近 20 份历史备份
+                # Keep only the latest 20 history backups.
                 history = sorted(f for f in os.listdir(BACKUP_DIR)
                                  if f.startswith('backup-') and f.endswith('.json'))
                 for old in history[:-20]:
@@ -1752,6 +1875,8 @@ def main():
     
     # 自动打开浏览器（原生壳启动时设 J_DIT_NO_BROWSER=1，由壳负责打开，
     # 避免壳和后端各开一个标签；直接跑 .command/终端时保持自动打开）
+    # Auto-open browser (native shell sets J_DIT_NO_BROWSER=1 and opens it itself, avoiding two
+    # tabs; direct .command/terminal runs keep auto-open).
     if os.environ.get("J_DIT_NO_BROWSER") != "1":
         try:
             subprocess.Popen(["open", f"http://localhost:{PORT}/"], start_new_session=True)
