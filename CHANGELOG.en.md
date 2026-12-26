@@ -9,6 +9,10 @@ Each release is grouped as "Added / Changed / Fixed"; empty groups are omitted.
 
 - Workbench blank page: UI translation rewrote already-translated text unconditionally; assigning an unchanged textContent still produces a DOM mutation, and the MutationObserver's async callback retriggered itself in an infinite loop that froze the page. All translation/settings writes are now guarded (textContent, title/placeholder/aria-label, aria-checked, data-theme, html lang — unchanged values are never written), and the observer coalesces each batch and drops mutation records produced by its own translation pass. A regression test now asserts the write guards exist.
 
+### Changed
+
+- Raised Workbench buttons: in light mode the toolbar buttons were greyer than the toolbar itself and looked sunken. Every button class (toolbar, dialogs, verify, project +, panel collapse, module capsule, settings option cards) now reads raised — top inner highlight, soft bottom shadow, clearer edge — and only sinks while pressed; the Export primary button and the active capsule segment stay blue and raised. One token set serves both light and dark modes.
+
 ## v0.2.0 (2026-12-26)
 
 ### Added
