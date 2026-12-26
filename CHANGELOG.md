@@ -3,6 +3,12 @@
 最新版在最上。未打包的改动记在「未发布」段，打包发布时改成版本号+日期。
 每版分「新增 / 变更 / 修复」三类，没有的类不写。
 
+## 未发布
+
+### 修复
+
+- Workbench 白屏：界面翻译对已翻译文本无条件重复赋值，同值赋值仍产生 DOM mutation，被 MutationObserver 异步回调反复自触发形成无限循环冻死页面。所有翻译/设置赋值改为同值不写（textContent、title/placeholder/aria-label、aria-checked、data-theme、html lang），observer 回调合并同批节点并丢弃自身翻译产生的 mutation 记录。新增防回归测试断言赋值守卫。
+
 ## v0.2.0（2026-12-26）
 
 ### 新增

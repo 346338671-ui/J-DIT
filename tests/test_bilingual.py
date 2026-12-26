@@ -542,5 +542,37 @@ class TestBilingualGuiRuntime(unittest.TestCase):
 
 
 
+class TestI18nWriteGuards(unittest.TestCase):
+    """防白屏回归：翻译赋值必须同值不写，observer 必须丢弃自身 mutation。
+
+    Blank-page regression guard: translation writes must skip unchanged
+    values (an equal textContent assignment still queues a childList
+    mutation) and the observer must drop records from its own pass,
+    otherwise it retriggers itself forever and freezes the page.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.html = (ROOT / "workbench" / "J-DIT_Workbench.html").read_text(encoding="utf-8")
+
+    def test_write_guard_helpers_exist(self):
+        self.assertIn("function jditSetText(el, text)", self.html)
+        self.assertIn("el.textContent !== text", self.html)
+        self.assertIn("function jditSetAttr(el, attr, value)", self.html)
+        self.assertIn("el.getAttribute(attr) !== value", self.html)
+
+    def test_no_unguarded_translation_writes(self):
+        for pattern in (
+            r"el\.textContent\s*=\s*t\(",
+            r"setAttribute\(attr,\s*t\(",
+            r"setAttribute\('aria-checked'",
+            r"setAttribute\('data-theme',\s*resolvedTheme\(\)\)",
+        ):
+            self.assertIsNone(re.search(pattern, self.html), pattern)
+
+    def test_observer_drops_own_mutations(self):
+        self.assertIn("observer.takeRecords()", self.html)
+
+
 if __name__ == "__main__":
     unittest.main()
