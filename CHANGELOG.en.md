@@ -3,9 +3,11 @@
 Newest first. Unreleased changes go under "Unreleased"; on release it becomes version + date.
 Each release is grouped as "Added / Changed / Fixed"; empty groups are omitted.
 
-## Unreleased
+## v0.2.0 (2026-12-26)
 
 ### Added
+
+- Packaged macOS app: Workbench is now downloadable as `J-DIT-Workbench-v0.2.0-macOS.zip` (GitHub Release asset, app plus bilingual instructions); unzip and drag to Applications, no Python install needed. The app is not Apple-notarized, so Gatekeeper blocks the first launch — right-click Open, or use "Open Anyway" under Privacy & Security; the included instructions spell out the steps and the SHA-256 checksum.
 
 - Bilingual rollout (batches 0-2): public docs come in Chinese/English pairs with parallel English filenames (e.g. `README.en.md`); all 51 CLI commands gain English descriptions and a global `--lang zh|en` switch (Chinese by default, env `JDIT_LANG` also works, `--lang` wins), with capabilities/schema/help and error messages following the language while `--json` keys, enum values and exit codes stay unchanged; `skill export` now generates both `cli/SKILL.md` and `cli/SKILL.en.md`; the 4 MCP tool descriptions and engine error messages are bilingual side by side; this English changelog `CHANGELOG.en.md` is new. UI language switching and appearance modes are in the next entry (batch 3).
 - Future system blueprint: new `docs/未来系统蓝图.md` with English edition `docs/Future-System-Blueprint.en.md` (first edition, 2026-12-26), recording the system layers, safety modes (observe/operate/never), read-back confirmation, evidence grading, the two routes and the phased roadmap. The blueprint is a direction document, not an implementation commitment; unapproved items do not enter development automatically.

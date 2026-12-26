@@ -3,9 +3,11 @@
 最新版在最上。未打包的改动记在「未发布」段，打包发布时改成版本号+日期。
 每版分「新增 / 变更 / 修复」三类，没有的类不写。
 
-## 未发布
+## v0.2.0（2026-12-26）
 
 ### 新增
+
+- macOS App 打包版：Workbench 以 `J-DIT-Workbench-v0.2.0-macOS.zip` 提供下载（GitHub Release 附件，含 App 与中英使用说明），解压后拖到「应用程序」即可用，不用装 Python。App 未做 Apple 公证，首次打开会被 Gatekeeper 拦，需右键「打开」或在「隐私与安全性」里点「仍要打开」，说明文件里写了步骤与 SHA-256 校验和。
 
 - 双语化（第 0–2 批）：公开文档中英成对，英文版并列命名（如 `README.en.md`）；CLI 51 条命令补齐英文描述，新增全局 `--lang zh|en`（默认中文，环境变量 `JDIT_LANG` 可设，`--lang` 优先），capabilities/schema/help 与错误提示按语言输出，`--json` 键名、枚举值与退出码不变；`skill export` 同时生成 `cli/SKILL.md` 与 `cli/SKILL.en.md`；MCP 4 个工具描述与 engine 错误信息中英并列；新增英文更新日志 `CHANGELOG.en.md`。界面语言切换与颜色模式见下条（第 3 批）。
 - 未来系统蓝图：新增 `docs/未来系统蓝图.md` 与英文版 `docs/Future-System-Blueprint.en.md`（2026-12-26 初版），记录系统分层、安全模式（observe/operate/never）、读回确认、证据分级、双路线与分阶段路线。蓝图是方向文档不是实施承诺，未批准项不自动进入开发。
