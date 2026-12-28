@@ -51,6 +51,7 @@ DOC_PAIRS = [
      "标题层级校验在源仓自动跳过（见 INTERNAL_README_MARKER）"),
     ("docs/同步流程.md", "docs/Sync-Process.en.md", True, ""),
     ("docs/未来系统蓝图.md", "docs/Future-System-Blueprint.en.md", True, ""),
+    ("docs/界面规范.md", "docs/UI-Guidelines.en.md", True, "界面去AI味规范"),
     ("CONTRIBUTING.md", "CONTRIBUTING.en.md", True, ""),
     ("docs/J-DIT-CLI命令清单设计.md",
      "docs/J-DIT-CLI-Command-Design.en.md", True, ""),

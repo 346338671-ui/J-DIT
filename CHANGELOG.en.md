@@ -12,6 +12,7 @@ Each release is grouped as "Added / Changed / Fixed"; empty groups are omitted.
 
 ### Changed
 
+- Workbench de-templating pass: new UI guidelines `docs/UI-Guidelines.en.md` (Chinese edition `docs/界面规范.md`); the visual layer now follows them — spacing on the 4/8/12/16/24/32/48 scale, tight within groups and loose between; radius tiers (panel 16 / menu 12 / button+input 8 / table 4 / badge pill, inner follows outer); hairline borders, sections separated by whitespace and tone, softer shadows; button hierarchy (primary solid / secondary outlined / danger red text / quiet tool icons), unselected module-capsule segments lose the raised face while the active segment and Export keep the physical-key raise; table and section headers step down in weight, secondary text muted but readable, core stats larger with tabular alignment, reel numbers no longer near-invisible in light mode. Core logic untouched; Chinese/English and light/dark share one token set.
 - License change (2026-12-28): versions after v0.2.0 move from MIT to PolyForm Shield 1.0.0 (source-available) — free to use, modify and distribute, including in commercial production work; not for providing a product that competes with J-DIT. Versions v0.2.0 and earlier remain under MIT. The J-DIT name and icon are not licensed with the code.
 
 - README gains the app download entry: v0.2.0 Release link, direct link to the `J-DIT-Workbench-v0.2.0.zip` asset and its SHA-256 checksum, noting Apple silicon (arm64) only and right-click Open on first launch (not notarized).
