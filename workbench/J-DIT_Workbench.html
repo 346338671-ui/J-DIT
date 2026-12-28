@@ -1075,7 +1075,8 @@
         .dv-result-summary .dv-stat-label { color: var(--ink-2); }
         .dv-tree-header { padding: var(--sp-2) var(--sp-3); background: transparent; color: var(--ink-2); font-weight: 500; border-bottom: 1px solid var(--hairline-strong); }
         .dv-tree-row { padding: var(--sp-1) var(--sp-3); border-bottom: 1px solid rgba(var(--ov),0.04); font-variant-numeric: tabular-nums; }
-        .dv-tree-size { color: var(--ink-3); }
+        .dv-tree-size { color: var(--ink-3); font-variant-numeric: tabular-nums; text-align: right; }
+        body, input, select, textarea { font-variant-numeric: tabular-nums; }
     </style>
     <script>
         // 第3批：首帧前套用已保存的语言/颜色，避免闪烁
@@ -1348,7 +1349,7 @@
                 <option value="mhl" data-i18n="dv.modeMhl">优先 MHL + xxHash3</option>
             </select>
             <button class="dv-btn-primary" id="dvStartBtn" onclick="dvStartVerify()" data-i18n="dv.start">开始校验</button>
-            <button class="dv-btn-primary" id="dvMhlCreateBtn" onclick="dvCreateMhl()" title="为源文件夹生成 ASC MHL v2.0 清单（写入源文件夹的 ascmhl 目录）" data-i18n-title="dv.createMhlTitle" data-i18n="dv.createMhl">生成 MHL</button>
+            <button class="dv-btn-secondary" id="dvMhlCreateBtn" onclick="dvCreateMhl()" title="为源文件夹生成 ASC MHL v2.0 清单（写入源文件夹的 ascmhl 目录）" data-i18n-title="dv.createMhlTitle" data-i18n="dv.createMhl">生成 MHL</button>
 
             <div style="flex:1"></div>
             <span id="dvBackendStatus" style="font-size:12px;color:var(--text);"></span>
@@ -1588,7 +1589,7 @@
             <h3 data-i18n="toolbar.changelog">更新日志 Changelog</h3>
             <div id="changelogContent" style="overflow-y: auto; max-height: 62vh; font-size: 13px; line-height: 1.7; padding-right: 6px;"></div>
             <div class="dialog-buttons">
-                <button class="btn btn-primary" onclick="hideChangelog()" data-i18n="common.close">关闭 Close</button>
+                <button class="btn" onclick="hideChangelog()" data-i18n="common.close">关闭 Close</button>
             </div>
         </div>
     </div>
@@ -1598,8 +1599,8 @@
             <h3 data-i18n="dialog.paramTitle">参数异常检查 Param Check</h3>
             <div id="paramCheckContent" style="overflow-y: auto; max-height: 62vh; font-size: 13px; line-height: 1.7; padding-right: 6px;"></div>
             <div class="dialog-buttons">
-                <button class="btn btn-secondary" id="paramCheckExportBtn" onclick="exportParamCheckCSV()" data-i18n="dialog.exportCsv">导出 CSV</button>
-                <button class="btn btn-primary" onclick="hideParamCheck()" data-i18n="common.close">关闭 Close</button>
+                <button class="btn btn-primary" id="paramCheckExportBtn" onclick="exportParamCheckCSV()" data-i18n="dialog.exportCsv">导出 CSV</button>
+                <button class="btn" onclick="hideParamCheck()" data-i18n="common.close">关闭 Close</button>
             </div>
         </div>
     </div>
@@ -1634,7 +1635,7 @@
             </div>
             <p class="settings-note" data-i18n="settings.note">语言与颜色选择保存在本机浏览器，导出文件格式不受影响。</p>
             <div class="dialog-buttons">
-                <button class="btn btn-primary" onclick="hideSystemSettings()" data-i18n="common.close">关闭 Close</button>
+                <button class="btn" onclick="hideSystemSettings()" data-i18n="common.close">关闭 Close</button>
             </div>
         </div>
     </div>
