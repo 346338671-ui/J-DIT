@@ -4,7 +4,7 @@
 
 A DIT toolkit for the paperwork after wrap: merge the script supervisor's report with the camera report, keep a searchable material index, and verify copies. The GUI, the CLI and the MCP server share one engine and one set of rules. Original files are read-only, and anomalies are listed, never silently swallowed.
 
-Built by Jamie, who has worked in film for about 20 years and now works as a DIT. J-DIT was used on his own shoots first, then open-sourced.
+Built by Jamie, who has worked in film for about 20 years and now works as a DIT. J-DIT was used on his own shoots first, then published as source-available software.
 
 ![J-DIT Workbench merging a script report with a camera report (synthetic data)](docs/images/workbench-merge.en.png)
 
@@ -127,4 +127,4 @@ The first public release omits two binary files: the rename tool icon `J-DITÈáçÂ
 ## Contributing and license
 
 - Before opening an issue or PR, please read [CONTRIBUTING.en.md](CONTRIBUTING.en.md). Adapters for other productions' report formats are especially welcome. Use synthetic or anonymized data only; never upload real production material.
-- License: [MIT](LICENSE).
+- License: [PolyForm Shield 1.0.0](LICENSE) (source-available). Free to use, modify and distribute, including in commercial production work; not for providing a product that competes with J-DIT. Versions v0.2.0 and earlier remain under the MIT License. The J-DIT name and icon are not licensed with the code.

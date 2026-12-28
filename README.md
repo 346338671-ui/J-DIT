@@ -127,4 +127,4 @@ macOS App 打包版 v0.2.0 已发布：[Release 页面](https://github.com/34633
 ## 参与贡献与许可证
 
 - 提 Issue / PR 前请看 [CONTRIBUTING.md](CONTRIBUTING.md)，尤其欢迎各剧组场记单格式适配（请用合成/脱敏数据，不要上传真实剧组素材）。
-- 许可证：[MIT](LICENSE)。
+- 许可证：[PolyForm Shield 1.0.0](LICENSE)（源码可见）。可以免费使用、修改、分发，包括用在自己干活的商业现场；不能拿去做与 J-DIT 竞争的产品。v0.2.0 及更早版本为 MIT 许可证，保持不变。J-DIT 名字与图标不随代码授权。
