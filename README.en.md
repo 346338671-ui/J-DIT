@@ -78,7 +78,7 @@ The packaged macOS app v0.3.0 is out: see the [Release page](https://github.com/
 
 - Apple silicon (arm64) only; Intel Macs cannot run it.
 - The app is not Apple-notarized, so Gatekeeper blocks the first launch: right-click the app and choose "Open", then "Open" again, or use "Open Anyway" under System Settings → Privacy & Security.
-- SHA-256: `e26af0e65e8e967f0a25faa93ef8df31b3e68add83d4fe10b83c04d69b62e4b5`
+- SHA-256: `20b8644f0c15ff5d94e845ae774a9fc59ca7fbe6466dc708824b0f501bed4784`
 
 ## Missing binary files
 

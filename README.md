@@ -78,7 +78,7 @@ macOS App 打包版 v0.3.0 已发布：[Release 页面](https://github.com/34633
 
 - 仅支持 Apple 芯片（arm64），Intel Mac 不能运行。
 - App 未做 Apple 公证，首次打开会被 Gatekeeper 拦：右键 App 选「打开」再点「打开」，或到「系统设置 → 隐私与安全性」点「仍要打开」。
-- SHA-256：`e26af0e65e8e967f0a25faa93ef8df31b3e68add83d4fe10b83c04d69b62e4b5`
+- SHA-256：`20b8644f0c15ff5d94e845ae774a9fc59ca7fbe6466dc708824b0f501bed4784`
 
 ## 二进制文件说明
 
