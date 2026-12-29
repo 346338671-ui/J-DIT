@@ -7,6 +7,7 @@ Each release is grouped as "Added / Changed / Fixed"; empty groups are omitted.
 
 ### Added
 
+- Specification text license settled (2026-12-29, Jamie's call): the open format specification text, Chinese and English editions, is licensed under CC BY 4.0 (copy, redistribute and adapt, including commercially, with attribution); draft/undecided markings removed and specification v0.1 published. CC BY 4.0 covers the specification text only; the software code remains PolyForm Shield 1.0.0, and the name and icon are not licensed with the specification. README license section and interchange audit mentions updated to match.
 - Open format specification draft and interchange audit (2026-12-28, draft stage): new `docs/J-DIT-Open-Format-Spec.en.md` with Chinese edition `docs/J-DIT开放格式规范.md`, setting out the existing material-index format, naming rules, merged CSV / OK list column order, grade rule, JD-ID identity definition and verification checklist rules into a public specification draft anyone can implement, with the open specification and the PolyForm Shield code license stated separately; new `docs/J-DIT-Interchange-Audit-2026-12-28.en.md` with Chinese edition, listing from code inspection what works and what is missing across Silverstack in/out, script/camera column mapping and Resolve formats, gaps ranked by "others benefit without changing their workflow". Both are drafts; the specification text license is yet to be decided.
 
 ### Fixed

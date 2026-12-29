@@ -1,7 +1,7 @@
 # J-DIT Interchange Audit (2026-12-28)
 
 > Step-two deliverable: audit J-DIT's current interchange surface — what already works, what is missing, and where what goes out is tidier than what comes in.
-> The audit is based on reading the source repo code (`engine/jdit-engine.js`, `cli/jdit.py`, `workbench/J-DIT_Workbench.html`, `lua/jdit_onfinish.py`), not on memory. Draft stage.
+> The audit is based on reading the source repo code (`engine/jdit-engine.js`, `cli/jdit.py`, `workbench/J-DIT_Workbench.html`, `lua/jdit_onfinish.py`), not on memory. Published 2026-12-29 together with the open format specification (specification text CC BY 4.0; code remains PolyForm Shield).
 
 ## Scope and method
 

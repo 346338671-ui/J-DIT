@@ -1,6 +1,6 @@
-# J-DIT Open Format Specification (Draft)
+# J-DIT Open Format Specification
 
-> Status: Draft v0.1, 2026-12-28. Draft stage; content may change.
+> Status: v0.1, published 2026-12-29.
 > This specification covers formats and rules only. It contains no production's working templates, no real media data, and no personal workflow details. All examples are fictional.
 
 ## 0. The specification and the code are separate things
@@ -8,7 +8,7 @@
 - **The specification is open**: anyone, and any tool, may read and write these formats under this specification, without permission and without using J-DIT. Implementations should note "per the J-DIT Open Format Specification v0.1".
 - **The code is separate**: the J-DIT software code after v0.2.0 is PolyForm Shield 1.0.0 (source-available; free to use, modify and send PRs, not for providing a product that competes with J-DIT); v0.2.0 and earlier are MIT. An open specification does not license taking the code to build a competitor.
 - **Name and icon are not licensed with the specification**: you may say "compatible with the J-DIT formats"; you may not call your product J-DIT.
-- The license for the specification text itself is yet to be decided (CC BY 4.0 suggested, not yet decided); no license grant is attached until then.
+- **Specification text license**: this specification text (Chinese and English editions) is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) — you may copy, redistribute and adapt it, including commercially, with attribution. CC BY 4.0 covers the specification text only, not the J-DIT software code (which remains PolyForm Shield 1.0.0, see above), and the name and icon are not licensed with the specification.
 
 ## 1. Principles
 
@@ -241,4 +241,4 @@ Mis-match guards: `Clip Name` is never the clip number; `Focal Length` is never 
 
 - A tool claiming compatibility must at least: match the JD-ID test vectors byte for byte; match the merged CSV, OK list and Silverstack import CSV column order and headers byte for byte; follow the grade rule and the verification pass rule; list anomalies instead of staying silent.
 - The specification version is independent of the software version. Changing column order, judgment rules or the identity definition requires a specification version bump with a change note; adding optional columns or aliases does not bump the major version.
-- Where this draft and the current implementation disagree, the interchange audit marks it; after confirmation it is one or the other: change the implementation to match the specification, or change the specification to state the current behavior.
+- Where this specification and the current implementation disagree, the interchange audit marks it; it is one or the other: change the implementation to match the specification, or change the specification to state the current behavior.
