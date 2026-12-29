@@ -74,11 +74,11 @@ python3 workbench/verify_server.py   # 本地服务，浏览器打开 http://127
 
 ## App 下载
 
-macOS App 打包版 v0.2.0 已发布：[Release 页面](https://github.com/346338671-ui/J-DIT/releases/tag/v0.2.0)，或直接下载 [J-DIT-Workbench-v0.2.0.zip](https://github.com/346338671-ui/J-DIT/releases/download/v0.2.0/J-DIT-Workbench-v0.2.0.zip)。解压后把 App 拖到「应用程序」即可用，不用装 Python。
+macOS App 打包版 v0.3.0 已发布：[Release 页面](https://github.com/346338671-ui/J-DIT/releases/tag/v0.3.0)，或直接下载 [J-DIT-Workbench-v0.3.0.zip](https://github.com/346338671-ui/J-DIT/releases/download/v0.3.0/J-DIT-Workbench-v0.3.0.zip)。解压后把 App 拖到「应用程序」即可用，不用装 Python。
 
 - 仅支持 Apple 芯片（arm64），Intel Mac 不能运行。
 - App 未做 Apple 公证，首次打开会被 Gatekeeper 拦：右键 App 选「打开」再点「打开」，或到「系统设置 → 隐私与安全性」点「仍要打开」。
-- SHA-256：`82244a2cb2282720efe2d19480b79f3288c1f75341babf7c422ed683d2ea4c2d`
+- SHA-256：`e26af0e65e8e967f0a25faa93ef8df31b3e68add83d4fe10b83c04d69b62e4b5`
 
 ## 二进制文件说明
 
