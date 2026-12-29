@@ -68,8 +68,11 @@ except ImportError:
     xxhash = None
     _HAS_XXHASH = False
 
-_HASH_NAME = "xxHash3-128" if _HAS_XXHASH else "MD5"
-_HASH_ALGO = "xxh3_128" if _HAS_XXHASH else "md5"
+# 无 xxhash 库时纯 Python 兜底（见下方 pure_xxhash），哈希引擎不再降级 MD5
+# Without the xxhash library the pure-Python fallback below keeps the engine on
+# xxHash3-128 instead of downgrading to MD5.
+_HASH_NAME = "xxHash3-128"
+_HASH_ALGO = "xxh3_128"
 
 # MHL 里可能出现的哈希算法名 → 内部键
 # Hash algorithm names seen in MHL -> internal keys.
@@ -78,7 +81,8 @@ _HASH_ALIASES = {
     "sha1": "sha1",
     "sha256": "sha256",
     "xxh64": "xxh64", "xxhash64": "xxh64", "xxh64be": "xxh64",
-    "xxh3": "xxh3_128", "xxh128": "xxh3_128", "xxhash128": "xxh3_128",
+    "xxh3": "xxh3_64", "xxh3_64": "xxh3_64",
+    "xxh128": "xxh3_128", "xxhash128": "xxh3_128",
     "xxh3_128": "xxh3_128", "xxh3-128": "xxh3_128",
 }
 
@@ -89,20 +93,282 @@ def normalize_hash_algo(name):
     return _HASH_ALIASES.get(str(name).strip().lower().replace(" ", ""))
 
 
+
+# 纯 Python xxHash 兜底（XXH64 / XXH3-64 / XXH3-128，seed 0、默认 secret）：本机没装
+# xxhash 库时也能验别人（tuu/Silverstack 等）默认写的 xxh3 清单，不再降级 md5；
+# 有库时仍走原生库（快得多，纯 Python 约 4MB/s 只作兜底）。按 xxHash 规格
+# doc/xxhash_spec.md v0.2.0 实现，已用 tuu 官方示例三文件哈希核对一致。
+# Pure-Python xxHash fallback (XXH64 / XXH3-64 / XXH3-128, seed 0, default secret): without
+# the xxhash library, xxh3 manifests written by other tools (tuu/Silverstack etc.) still
+# verify instead of downgrading to md5; the native library stays preferred when present
+# (far faster; pure Python runs ~4MB/s and is only a fallback). Implemented from the
+# xxHash specification doc/xxhash_spec.md v0.2.0, checked against tuu's example hashes.
+# Implemented from the xxHash specification (doc/xxhash_spec.md v0.2.0).
+_MASK = (1 << 64) - 1
+_P32_1, _P32_2, _P32_3 = 0x9E3779B1, 0x85EBCA77, 0xC2B2AE3D
+_P64_1 = 0x9E3779B185EBCA87
+_P64_2 = 0xC2B2AE3D27D4EB4F
+_P64_3 = 0x165667B19E3779F9
+_P64_4 = 0x85EBCA77C2B2AE63
+_P64_5 = 0x27D4EB2F165667C5
+_PMX1 = 0x165667919E3779F9
+_PMX2 = 0x9FB21C651E98DF25
+_SECRET = bytes([
+    0xb8,0xfe,0x6c,0x39,0x23,0xa4,0x4b,0xbe,0x7c,0x01,0x81,0x2c,0xf7,0x21,0xad,0x1c,
+    0xde,0xd4,0x6d,0xe9,0x83,0x90,0x97,0xdb,0x72,0x40,0xa4,0xa4,0xb7,0xb3,0x67,0x1f,
+    0xcb,0x79,0xe6,0x4e,0xcc,0xc0,0xe5,0x78,0x82,0x5a,0xd0,0x7d,0xcc,0xff,0x72,0x21,
+    0xb8,0x08,0x46,0x74,0xf7,0x43,0x24,0x8e,0xe0,0x35,0x90,0xe6,0x81,0x3a,0x26,0x4c,
+    0x3c,0x28,0x52,0xbb,0x91,0xc3,0x00,0xcb,0x88,0xd0,0x65,0x8b,0x1b,0x53,0x2e,0xa3,
+    0x71,0x64,0x48,0x97,0xa2,0x0d,0xf9,0x4e,0x38,0x19,0xef,0x46,0xa9,0xde,0xac,0xd8,
+    0xa8,0xfa,0x76,0x3f,0xe3,0x9c,0x34,0x3f,0xf9,0xdc,0xbb,0xc7,0xc7,0x0b,0x4f,0x1d,
+    0x8a,0x51,0xe0,0x4b,0xcd,0xb4,0x59,0x31,0xc8,0x9f,0x7e,0xc9,0xd9,0x78,0x73,0x64,
+    0xea,0xc5,0xac,0x83,0x34,0xd3,0xeb,0xc3,0xc5,0x81,0xa0,0xff,0xfa,0x13,0x63,0xeb,
+    0x17,0x0d,0xdd,0x51,0xb7,0xf0,0xda,0x49,0xd3,0x16,0x55,0x26,0x29,0xd4,0x68,0x9e,
+    0x2b,0x16,0xbe,0x58,0x7d,0x47,0xa1,0xfc,0x8f,0xf8,0xb8,0xd1,0x7a,0xd0,0x31,0xce,
+    0x45,0xcb,0x3a,0x8f,0x95,0x16,0x04,0x28,0xaf,0xd7,0xfb,0xca,0xbb,0x4b,0x40,0x7e,
+])
+
+def _u64(b, o=0):
+    return int.from_bytes(b[o:o+8], "little")
+def _u32(b, o=0):
+    return int.from_bytes(b[o:o+4], "little")
+def _rot(x, r):
+    return ((x << r) | (x >> (64 - r))) & _MASK
+def _avalanche(x):
+    x ^= x >> 37; x = x * _PMX1 & _MASK; x ^= x >> 32
+    return x
+def _avalanche64(x):
+    x ^= x >> 33; x = x * _P64_2 & _MASK
+    x ^= x >> 29; x = x * _P64_3 & _MASK
+    x ^= x >> 32
+    return x
+def _bswap32(x):
+    return int.from_bytes(x.to_bytes(4, "little"), "big")
+def _bswap64(x):
+    return int.from_bytes(x.to_bytes(8, "little"), "big")
+
+class _Xxh64:
+    def __init__(self):
+        self.acc = [(_P64_1 + _P64_2) & _MASK, _P64_2, 0, (-_P64_1) & _MASK]
+        self.buf = b""; self.total = 0
+    def update(self, data):
+        self.total += len(data)
+        data = self.buf + data
+        n = len(data) // 32 * 32
+        for o in range(0, n, 32):
+            for i in range(4):
+                a = (self.acc[i] + _u64(data, o + i * 8) * _P64_2) & _MASK
+                self.acc[i] = _rot(a, 31) * _P64_1 & _MASK
+        self.buf = data[n:]
+    def _merge(self, acc, val):
+        val = _rot(val * _P64_2 & _MASK, 31) * _P64_1 & _MASK
+        acc ^= val
+        return (acc * _P64_1 + _P64_4) & _MASK
+    def hexdigest(self):
+        if self.total >= 32:
+            acc = (_rot(self.acc[0], 1) + _rot(self.acc[1], 7) +
+                   _rot(self.acc[2], 12) + _rot(self.acc[3], 18)) & _MASK
+            for a in self.acc:
+                acc = self._merge(acc, a)
+        else:
+            acc = _P64_5
+        acc = (acc + self.total) & _MASK
+        rest = self.buf; o = 0
+        while len(rest) - o >= 8:
+            k = _rot(_u64(rest, o) * _P64_2 & _MASK, 31) * _P64_1 & _MASK
+            acc ^= k
+            acc = (_rot(acc, 27) * _P64_1 + _P64_4) & _MASK
+            o += 8
+        if len(rest) - o >= 4:
+            acc ^= _u32(rest, o) * _P64_1 & _MASK
+            acc = (_rot(acc, 23) * _P64_2 + _P64_3) & _MASK
+            o += 4
+        while o < len(rest):
+            acc ^= rest[o] * _P64_5 & _MASK
+            acc = _rot(acc, 11) * _P64_1 & _MASK
+            o += 1
+        return "%016x" % _avalanche64(acc)
+
+def _mix16(data, off, secret_off):
+    m = (_u64(data, off) ^ _u64(_SECRET, secret_off)) * \
+        (_u64(data, off + 8) ^ _u64(_SECRET, secret_off + 8))
+    return (m & _MASK) ^ (m >> 64)
+
+def _xxh3_small_medium(data, bits):
+    n = len(data); s = _SECRET
+    if n == 0:
+        if bits == 64:
+            return _avalanche64(_u64(s, 56) ^ _u64(s, 64))
+        return (_avalanche64(_u64(s, 64) ^ _u64(s, 72)),
+                _avalanche64(_u64(s, 80) ^ _u64(s, 88)))
+    if n <= 3:
+        combined = data[-1] | (n << 8) | (data[0] << 16) | (data[n >> 1] << 24)
+        low = ((_u32(s, 0) ^ _u32(s, 4)) & _MASK) ^ combined
+        if bits == 64:
+            return _avalanche64(low)
+        c = _bswap32(combined)
+        high = ((_u32(s, 8) ^ _u32(s, 12)) & _MASK) ^ (((c << 13) | (c >> 19)) & 0xFFFFFFFF)
+        return (_avalanche64(low), _avalanche64(high & _MASK))
+    if n <= 8:
+        first, last = _u32(data, 0), _u32(data, n - 4)
+        if bits == 64:
+            combined = last | (first << 32)
+            v = ((_u64(s, 8) ^ _u64(s, 16)) & _MASK) ^ combined
+            v ^= _rot(v, 49) ^ _rot(v, 24)
+            v = v * _PMX2 & _MASK
+            v ^= (v >> 35) + n
+            v = v * _PMX2 & _MASK
+            v ^= v >> 28
+            return v & _MASK
+        combined = first | (last << 32)
+        v = ((_u64(s, 16) ^ _u64(s, 24)) & _MASK) ^ combined
+        m = v * ((_P64_1 + (n << 2)) & _MASK)
+        low, high = m & _MASK, m >> 64
+        high = (high + ((low << 1) & _MASK)) & _MASK
+        low ^= high >> 3
+        low ^= low >> 35
+        low = low * _PMX2 & _MASK
+        low ^= low >> 28
+        return (low & _MASK, _avalanche(high))
+    if n <= 16:
+        first, last = _u64(data, 0), _u64(data, n - 8)
+        if bits == 64:
+            low = ((_u64(s, 24) ^ _u64(s, 32)) & _MASK) ^ first
+            high = ((_u64(s, 40) ^ _u64(s, 48)) & _MASK) ^ last
+            m = low * high
+            v = (n + _bswap64(low) + high + ((m & _MASK) ^ (m >> 64))) & _MASK
+            return _avalanche(v)
+        val1 = ((_u64(s, 32) ^ _u64(s, 40)) & _MASK) ^ first ^ last
+        val2 = ((_u64(s, 48) ^ _u64(s, 56)) & _MASK) ^ last
+        m = val1 * _P64_1
+        low = (m & _MASK) + ((n - 1) << 54)
+        high = (m >> 64) + ((val2 >> 32) << 32) + (val2 & 0xFFFFFFFF) * _P32_2
+        low &= _MASK; high &= _MASK
+        low ^= _bswap64(high)
+        m2 = low * _P64_2
+        low = m2 & _MASK
+        high = ((m2 >> 64) + high * _P64_2) & _MASK
+        return (_avalanche(low), _avalanche(high))
+    # 17..240
+    if bits == 64:
+        acc = n * _P64_1 & _MASK
+        if n <= 128:
+            rounds = ((n - 1) >> 5) + 1
+            for i in range(rounds - 1, -1, -1):
+                acc = (acc + _mix16(data, i * 16, i * 32)) & _MASK
+                acc = (acc + _mix16(data, n - i * 16 - 16, i * 32 + 16)) & _MASK
+        else:
+            chunks = n >> 4
+            for i in range(8):
+                acc = (acc + _mix16(data, i * 16, i * 16)) & _MASK
+            acc = _avalanche(acc)
+            for i in range(8, chunks):
+                acc = (acc + _mix16(data, i * 16, (i - 8) * 16 + 3)) & _MASK
+            acc = (acc + _mix16(data, n - 16, 119)) & _MASK
+        return _avalanche(acc)
+    acc = [n * _P64_1 & _MASK, 0]
+    def mix_two(o1, o2, soff):
+        acc[0] = (acc[0] + _mix16(data, o1, soff)) & _MASK
+        acc[1] = (acc[1] + _mix16(data, o2, soff + 16)) & _MASK
+        acc[0] ^= (_u64(data, o2) + _u64(data, o2 + 8)) & _MASK
+        acc[1] ^= (_u64(data, o1) + _u64(data, o1 + 8)) & _MASK
+    if n <= 128:
+        rounds = ((n - 1) >> 5) + 1
+        for i in range(rounds - 1, -1, -1):
+            mix_two(i * 16, n - i * 16 - 16, i * 32)
+    else:
+        chunks = n >> 5
+        for i in range(4):
+            mix_two(i * 32, i * 32 + 16, i * 32)
+        acc[0] = _avalanche(acc[0]); acc[1] = _avalanche(acc[1])
+        for i in range(4, chunks):
+            mix_two(i * 32, i * 32 + 16, (i - 4) * 32 + 3)
+        mix_two(n - 16, n - 32, 103)
+    low = (acc[0] + acc[1]) & _MASK
+    high = (acc[0] * _P64_1 + acc[1] * _P64_4 + n * _P64_2) & _MASK
+    return (_avalanche(low), (-_avalanche(high)) & _MASK)
+
+class _Xxh3:
+    def __init__(self, bits):
+        self.bits = bits
+        self.buf = b""; self.total = 0; self.tail = b""
+        self.acc = None
+    def _accumulate(self, stripe, secret_off):
+        for i in range(8):
+            lane = _u64(stripe, i * 8)
+            v = lane ^ _u64(_SECRET, secret_off + i * 8)
+            self.acc[i ^ 1] = (self.acc[i ^ 1] + lane) & _MASK
+            self.acc[i] = (self.acc[i] + (v & 0xFFFFFFFF) * (v >> 32)) & _MASK
+    def _scramble(self):
+        for i in range(8):
+            a = self.acc[i]
+            a ^= a >> 47
+            a ^= _u64(_SECRET, 128 + i * 8)
+            self.acc[i] = a * _P32_1 & _MASK
+    def update(self, data):
+        self.total += len(data)
+        self.tail = (self.tail + data)[-64:]
+        data = self.buf + data
+        if self.acc is None:
+            if len(data) <= 240:
+                self.buf = data; return
+            self.acc = [_P32_3, _P64_1, _P64_2, _P64_3,
+                        _P64_4, _P32_2, _P64_5, _P32_1]
+        while len(data) > 1024:
+            for n in range(16):
+                self._accumulate(data[n*64:(n+1)*64], n * 8)
+            self._scramble()
+            data = data[1024:]
+        self.buf = data
+    def _merge(self, init, secret_off):
+        result = init
+        for i in range(4):
+            m = (self.acc[i*2] ^ _u64(_SECRET, secret_off + i * 16)) * \
+                (self.acc[i*2+1] ^ _u64(_SECRET, secret_off + i * 16 + 8))
+            result = (result + ((m & _MASK) ^ (m >> 64))) & _MASK
+        return _avalanche(result)
+    def hexdigest(self):
+        if self.acc is None:
+            r = _xxh3_small_medium(self.buf, self.bits)
+            if self.bits == 64:
+                return "%016x" % r
+            return "%016x%016x" % (r[1], r[0])
+        # last block (1..1024 bytes in buf) + last 64 bytes of whole input
+        saved = list(self.acc)
+        block = self.buf
+        for n in range((len(block) - 1) // 64):
+            self._accumulate(block[n*64:(n+1)*64], n * 8)
+        self._accumulate(self.tail, 192 - 71)
+        low = self._merge(self.total * _P64_1 & _MASK, 11)
+        if self.bits == 64:
+            self.acc = saved
+            return "%016x" % low
+        high = self._merge((~(self.total * _P64_2 & _MASK)) & _MASK, 192 - 75)
+        self.acc = saved
+        return "%016x%016x" % (high, low)
+
+def pure_xxhash(algo):
+    if algo == "xxh64":
+        return _Xxh64()
+    if algo == "xxh3":
+        return _Xxh3(64)
+    if algo == "xxh128":
+        return _Xxh3(128)
+    raise ValueError(algo)
+
 def compute_hash_algo(filepath, algorithm=None, block_size=8 * 1024 * 1024):
-    """按指定算法分块算哈希。xxhash 不可用时 xxh* 抛错，由调用方决定降级。
-    Chunked hash with the given algorithm. When xxhash is unavailable, xxh* raises and the
-    caller decides on fallback.
+    """按指定算法分块算哈希。xxhash 不可用时 xxh* 走纯 Python 兜底。
+    Chunked hash with the given algorithm. Without xxhash, xxh* uses the pure-Python
+    fallback.
     """
     algo = normalize_hash_algo(algorithm) or _HASH_ALGO
-    if algo == "xxh3_128":
-        if not _HAS_XXHASH:
-            raise RuntimeError("xxhash 未安装，无法计算 xxHash3")
-        h = xxhash.xxh3_128()
-    elif algo == "xxh64":
-        if not _HAS_XXHASH:
-            raise RuntimeError("xxhash 未安装，无法计算 xxHash64")
-        h = xxhash.xxh64()
+    if algo in ("xxh3_128", "xxh3_64", "xxh64"):
+        pure_algo = {"xxh3_128": "xxh128", "xxh3_64": "xxh3"}.get(algo, algo)
+        if _HAS_XXHASH:
+            h = {"xxh3_128": xxhash.xxh3_128, "xxh3_64": xxhash.xxh3_64,
+                 "xxh64": xxhash.xxh64}[algo]()
+        else:
+            h = pure_xxhash(pure_algo)
     elif algo in ("md5", "sha1", "sha256"):
         h = hashlib.new(algo)
     else:
@@ -869,6 +1135,11 @@ def parse_mhl(mhl_path):
 MHL_NS = "urn:ASC:MHL:v2.0"
 MHL_CHAIN_NS = "urn:ASC:MHL:DIRECTORY:v2.0"
 MHL_ALGOS = ("c4", "md5", "sha1", "xxh128", "xxh3", "xxh64")
+MHL_IGNORE_PATTERNS = [".DS_Store", "._*", ".Spotlight-V100", ".fseventsd",
+                       ".Trashes", "ascmhl/"]
+# 收集时整目录跳过的系统目录（与 tuu 等工具的 ignore 口径一致）
+# System directories skipped whole during collection (same ignore basis as tuu etc.)
+MHL_IGNORE_DIRS = {"ascmhl", ".Spotlight-V100", ".fseventsd", ".Trashes"}
 _B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
@@ -887,10 +1158,11 @@ def mhl_hash_file(path, algo):
     elif algo == "c4":
         h = hashlib.sha512()
     elif algo in ("xxh64", "xxh3", "xxh128"):
-        if not _HAS_XXHASH:
-            raise RuntimeError(f"算法 {algo} 需要 xxhash 库，本机未安装；请改用 md5")
-        h = {"xxh64": xxhash.xxh64, "xxh3": xxhash.xxh3_64,
-             "xxh128": xxhash.xxh3_128}[algo]()
+        if _HAS_XXHASH:
+            h = {"xxh64": xxhash.xxh64, "xxh3": xxhash.xxh3_64,
+                 "xxh128": xxhash.xxh3_128}[algo]()
+        else:
+            h = pure_xxhash(algo)
     else:
         raise ValueError(f"不支持的 MHL 算法: {algo}")
     with open(path, "rb") as f:
@@ -905,7 +1177,7 @@ def _mhl_collect(root):
         keep = []
         for d in sorted(dirnames):
             full = os.path.join(dirpath, d)
-            if d == "ascmhl":
+            if d in MHL_IGNORE_DIRS:
                 continue
             if os.path.islink(full):
                 skipped.append(os.path.relpath(full, root).replace(os.sep, "/"))
@@ -913,7 +1185,7 @@ def _mhl_collect(root):
             keep.append(d)
         dirnames[:] = keep
         for name in sorted(filenames):
-            if name == ".DS_Store":
+            if name == ".DS_Store" or name.startswith("._"):
                 continue
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, root).replace(os.sep, "/")
@@ -940,14 +1212,12 @@ def create_mhl_history(root, algo=None, process="in-place"):
     import xml.etree.ElementTree as ET
     if process not in ("in-place", "transfer"):
         raise ValueError("process 只支持 in-place 或 transfer")
-    algo = (algo or ("xxh64" if _HAS_XXHASH else "md5")).lower()
-    if algo not in MHL_ALGOS:
+    algo = algo.lower() if algo else None
+    if algo and algo not in MHL_ALGOS:
         raise ValueError(f"不支持的 MHL 算法: {algo}")
     items, skipped = _mhl_collect(root)
     if not items:
         raise ValueError("目录里没有可收录文件（空目录或全被忽略），不生成空清单")
-    for it in items:
-        it["hash"] = mhl_hash_file(it["full"], algo)
     hist_dir = os.path.join(root, "ascmhl")
     os.makedirs(hist_dir, exist_ok=True)
     chain_path = os.path.join(hist_dir, "ascmhl_chain.xml")
@@ -976,6 +1246,7 @@ def create_mhl_history(root, algo=None, process="in-place"):
                 entries.append({"sequencenr": len(entries) + 1, "path": name,
                                 "c4": mhl_hash_file(os.path.join(hist_dir, name), "c4")})
     prev = {}
+    prev_algo = None
     for e in entries:
         prev_path = os.path.join(hist_dir, os.path.basename(e["path"]))
         if os.path.isfile(prev_path):
@@ -983,10 +1254,17 @@ def create_mhl_history(root, algo=None, process="in-place"):
             for rel, info in (parsed.get("files") or {}).items():
                 # parse_mhl 只留一种算法；够定 verified/failed
                 # parse_mhl keeps one algorithm; enough to decide verified/failed.
-                algo_key = {"xxh3_128": "xxh128"}.get(info.get("hash_function"),
-                                                       info.get("hash_function"))
+                algo_key = {"xxh3_128": "xxh128", "xxh3_64": "xxh3"}.get(
+                    info.get("hash_function"), info.get("hash_function"))
                 if algo_key and info.get("hash"):
                     prev[rel] = {algo_key: info["hash"]}
+                    prev_algo = algo_key
+    # 续写沿用上一代算法（没指定 algo 时）：不换算法、全标 original 断链义
+    # Continuation inherits the previous generation's algorithm (when algo is not
+    # given): no algorithm switch, no all-original chain break.
+    algo = algo or prev_algo or "xxh64"
+    for it in items:
+        it["hash"] = mhl_hash_file(it["full"], algo)
     actions = {}
     for it in items:
         old = prev.get(it["path"]) or {}
@@ -996,7 +1274,8 @@ def create_mhl_history(root, algo=None, process="in-place"):
             actions[it["path"]] = "verified" if old[algo] == it["hash"] else "failed"
         else:
             check_algo = next((a for a in old
-                               if a in ("md5", "sha1", "c4") or _HAS_XXHASH), None)
+                               if a in ("md5", "sha1", "c4", "xxh64", "xxh3",
+                                        "xxh128")), None)
             actions[it["path"]] = (
                 "verified" if check_algo
                 and mhl_hash_file(it["full"], check_algo) == old[check_algo]
@@ -1020,7 +1299,7 @@ def create_mhl_history(root, algo=None, process="in-place"):
     proc = ET.SubElement(root_el, ns + "processinfo")
     ET.SubElement(proc, ns + "process").text = process
     ignore = ET.SubElement(proc, ns + "ignore")
-    for pat in (".DS_Store", "ascmhl/"):
+    for pat in MHL_IGNORE_PATTERNS:
         ET.SubElement(ignore, ns + "pattern").text = pat
     hashes = ET.SubElement(root_el, ns + "hashes")
     for it in items:

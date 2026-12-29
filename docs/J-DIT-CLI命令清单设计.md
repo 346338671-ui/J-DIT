@@ -58,7 +58,7 @@ Analyzer（达芬奇当前帧曝光/色偏分析）、verify_server（scan/compa
 | `jdit sheets map --script <文件> --camera <文件> [--preset <名>]` | 手动指定列映射并存为预设（不同剧组格式不同） | 写新文件（预设） | Workbench 有手动列映射面板 |
 | `jdit sheets merge --script <场记> --camera <摄影> --out <合并.csv>` | 合并，返回匹配数、仅场记、仅摄影三份清单 | 写新文件 | 已有 MCP `merge_sheets` |
 | `jdit sheets check --merged <合并.csv>` | 复查合并结果：未匹配、场镜条缺失、重复条目清单 | 只读 | 新建（逻辑在 merge 内） |
-| `jdit sheets export silverstack --script <场记> --camera <摄影> --out <导入.csv> [--date YYYY-MM-DD]` | 导出 Silverstack 可识别的元数据 CSV；摄影参数各自成列，不拼进 Comment | 写新文件 | 已有 MCP `silverstack_export` |
+| `jdit sheets export silverstack --script <场记> --camera <摄影> --out <导入.csv> [--date YYYY-MM-DD]` | 导出 Silverstack 可识别的元数据 CSV（场/镜/条/Label 成绩/Comment/Notes 回填；摄影参数在合并 CSV 各自成列） | 写新文件 | 已有 MCP `silverstack_export` |
 | `jdit sheets export ok-list --merged <合并.csv> --out <OK清单.xlsx>` | 导出 OK 清单 | 写新文件 | Workbench 有 exportOkList |
 | `jdit sheets export drylab --merged <合并.csv> --out <文件>` | 导出 Drylab 格式 | 写新文件 | Workbench 有 exportDrylabCSV |
 
@@ -187,4 +187,4 @@ jdit rename undo   # 改错了可整批撤销
   SKILL.md 自动生成与 capabilities 同步校验。
 
 每条命令落地时同步三件事：`capabilities` 注册、SKILL.md 条目、用真实样本的回归测试
-（合成样本 `tests/fixtures/mcp-smoke-20261218/` 直接复用）。
+（现有 `tests/fixtures/ 合成样本` 与 `mcp-smoke-20261218/` 直接复用）。

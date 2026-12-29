@@ -97,10 +97,32 @@ assert render_mi.count('updateMiDetail()') >= 2, 'renderMiResults empty+normal p
 # 折叠后展开按钮：width:0 时按钮定位必须翻朝窗口内侧（否则被推出屏幕点不回来），且整栏内容收干净
 # Expand button after collapse: at width:0 it must flip to face inside the window (else pushed
 # off-screen, unclickable), and the whole column's content must tuck away cleanly.
+# 三边折叠按钮与边框对齐齐平（Jamie 2026-12-29：不要留 6px 悬空），焦点框内缩完整可见
+# Edge collapse buttons flush with the border (Jamie 2026-12-29: no 6px float), inset focus ring
 assert '#leftPanel.collapsed .panel-collapse-btn, #miLeftPanel.collapsed .panel-collapse-btn { right: auto; left: 0;' in html, \
-    'collapsed left panels must pin expand button to left edge inside viewport'
+    'collapsed left expand button must sit flush with left window edge'
 assert '#rightPanel.collapsed .panel-collapse-btn, #miRightPanel.collapsed .panel-collapse-btn { left: auto !important; right: 0 !important;' in html, \
-    'collapsed right panels must pin expand button to right edge (inline left:0 must be overridden)'
+    'collapsed right expand button must sit flush with right window edge'
+assert 'transform: translate(-50%, -100%); border: 1px solid var(--border);' in html, \
+    'bottom mapping button bottom edge must align flush with window bottom edge'
+assert 'style="left:-1px;right:auto;' in html, \
+    'expanded right collapse button left edge must align flush with panel border'
+assert '#colMapDock.expanded .colmap-collapse-btn { transform: translate(-50%, 0); border-radius: 0 0 6px 6px; }' in html, \
+    'expanded bottom mapping button top edge must align flush with panel top border, not straddle it'
+assert '.panel-collapse-btn:focus-visible { outline-offset: -3px; }' in html, \
+    'flush collapse buttons need inset focus ring so it stays fully visible'
+# 左栏展开态按钮必须显示边框（Jamie 2026-12-29：覆盖层透明边框漏补左展开态）
+# Left expanded collapse button must show its border (Jamie 2026-12-29: transparent-border
+# override missed the left-expanded state)
+assert '#leftPanel:not(.collapsed) .panel-collapse-btn, #miLeftPanel:not(.collapsed) .panel-collapse-btn { border: 1px solid var(--border); border-radius: 6px 0 0 6px; opacity: 1; }' in html, \
+    'left expanded collapse button must show a visible border flush with panel border'
+# 分隔条拖拽只要蓝色细线、不要浅蓝宽带（Jamie 2026-12-29），列宽拖拽同口径
+# Divider drag shows only the thin blue line, no light-blue band (Jamie 2026-12-29);
+# column-resize handles follow the same rule.
+assert 'rgba(10,132,255,0.16)' not in html, 'panel divider must not paint a light-blue band'
+assert '.panel-drag-handle:hover::after, .panel-drag-handle.dragging::after { background: #0a84ff; }' in html, \
+    'panel divider hover/drag must show the blue line'
+assert 'rgba(107,107,117,0.15)' not in html, 'column resize must not paint a hover band'
 assert '.collapsed > *:not(.panel-collapse-btn)' in html, \
     'collapsed panel must hide all content except expand button (no residual status text)'
 for btn in ('leftCollapseBtn', 'rightCollapseBtn', 'miLeftCollapseBtn', 'miRightCollapseBtn'):
@@ -206,3 +228,33 @@ assert "handle.addEventListener('pointerdown'" in html3 and 'handle.setPointerCa
 assert "panel.classList.add('panel-dragging')" in html3, 'dragging must disable glass/transitions (no ghosting)'
 assert '.dv-left .panel-drag-handle { display: none; }' in html3, 'narrow stacked layout must hide dv divider'
 print('DIVIDER DRAG AUDIT PASSED')
+
+# PDF 导出三处（2026-12-29 Jamie 发来导出 PDF：抬头名称没居中、每页底部重叠、about:blank）
+# PDF export fixes (2026-12-29, Jamie's exported PDF: header name not centered, footer
+# overlapping last rows on every page, about:blank in the browser print footer)
+html4 = (ROOT / 'workbench' / 'J-DIT_Workbench.html').read_text(encoding='utf-8')
+assert '@page { size: A4 landscape; margin: 0; }' in html4, \
+    'zero page margin suppresses browser print header/footer (date/title/about:blank)'
+assert '.masthead{text-align:center;' in html4 and 'pdfMastheadHTML' in html4 and 'slate-bar' in html4, \
+    'export masthead title must be centered (electronic-slate design, approved v3/v4)'
+assert 'tfoot{display:table-footer-group;}' in html4 and 'tfoot .spacer-row td{height:14mm;}' in html4, \
+    'repeating tfoot spacer must reserve footer space on every page'
+assert 'pageNumber' not in html4.split('function exportPDF')[1].split('function downloadFile')[0], \
+    'empty page-number spans must not come back'
+assert '@page{size:A4 landscape;margin:0;}' in html4, 'verify report must also suppress browser header/footer'
+# PDF 右边被裁（2026-12-29 Jamie 反馈信息显示不全）：28 列 nowrap 表格宽出页宽近一倍
+# PDF right side cropped (2026-12-29): 28 nowrap columns overflowed the page ~2x
+assert 'table{width:100%;table-layout:fixed;' in html4 and 'pdfColWeights' in html4 and '${colgroupHTML}' in html4, \
+    'export table must lock total width to the page with weighted colgroup'
+assert 'white-space:nowrap' not in html4.split('function exportPDF')[1].split('function downloadFile')[0], \
+    'export cells must wrap, never nowrap-crop the right columns'
+assert html4.count('overflow-wrap:anywhere') >= 5, 'export + verify report cells must break long values'
+assert 'border-right:0.5px solid #d9d9de' in html4 and 'th:first-child,td:first-child{border-left:1px solid #aeaeb2;}' in html4 and \
+    'tr:nth-child(even)' not in html4.split('function exportPDF')[1].split('function downloadFile')[0], \
+    'paper table: full borders (Jamie asked for more borders), no zebra'
+assert 'PDF_COL_LABELS' in html4 and "pdfEn ? 'MERGE REPORT' : '合并报表'" in html4 and \
+    "val = val === 'Matched' ? '已匹配' : '未匹配'" in html4, \
+    'export language must follow UI mode: Chinese all-Chinese, English all-English'
+assert 'pdfOkCount' in html4 and 'dvMatchTotal' in html4, 'masthead stat cells must come from real data'
+assert 'grade-ok' in html4 and 'font-variant-numeric:tabular-nums' in html4, 'restrained grade colors + tabular numerals'
+print('PDF EXPORT AUDIT PASSED')

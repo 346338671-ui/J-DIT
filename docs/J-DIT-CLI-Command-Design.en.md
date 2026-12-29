@@ -48,7 +48,7 @@ Note: one day package per day, outputs into the matching day folder, is the exis
 | `jdit sheets map --script <file> --camera <file> [--preset <name>]` | Specify column mapping manually and save it as a preset (formats differ between productions) | Writes new file (preset) | Workbench has a manual column-mapping panel |
 | `jdit sheets merge --script <script> --camera <camera> --out <merged.csv>` | Merge; returns matched count plus script-only and camera-only lists | Writes new file | MCP `merge_sheets` exists |
 | `jdit sheets check --merged <merged.csv>` | Re-check a merge result: unmatched, missing scene/shot/take, duplicate entries | Read-only | New (logic lives in merge) |
-| `jdit sheets export silverstack --script <script> --camera <camera> --out <import.csv> [--date YYYY-MM-DD]` | Export a metadata CSV Silverstack understands; camera parameters each get their own column, never stuffed into Comment | Writes new file | MCP `silverstack_export` exists |
+| `jdit sheets export silverstack --script <script> --camera <camera> --out <import.csv> [--date YYYY-MM-DD]` | Export a metadata CSV Silverstack understands (scene/shot/take/Label grade/Comment/Notes write-back; camera parameters each get their own column in the merged CSV) | Writes new file | MCP `silverstack_export` exists |
 | `jdit sheets export ok-list --merged <merged.csv> --out <ok-list.xlsx>` | Export the OK list | Writes new file | Workbench has exportOkList |
 | `jdit sheets export drylab --merged <merged.csv> --out <file>` | Export Drylab format | Writes new file | Workbench has exportDrylabCSV |
 
@@ -166,4 +166,4 @@ jdit rename undo   # renamed wrong: undo the whole batch
 - **P1 (fill in Workbench capabilities)**: sheets inspect/map/check, ok-list/drylab export, material append/search/stats, verify scan/hash/mhl/report, analyze image/profiles, backup.
 - **P2 (project-ification)**: project/day, jobs, analyze batch/resolve-current, rename history, SKILL.md auto-generation with capabilities sync checks.
 
-Each command landing syncs three things: `capabilities` registration, a SKILL.md entry, and regression tests with fixtures (the existing synthetic fixture `tests/fixtures/mcp-smoke-20261218/` reused directly).
+Each command landing syncs three things: `capabilities` registration, a SKILL.md entry, and regression tests with real fixtures (the existing `synthetic fixtures under tests/fixtures/` and `mcp-smoke-20261218/` reused directly).

@@ -129,6 +129,65 @@ class MhlTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertEqual(data["result"]["invalid"], ["../secret.txt"])
 
+    def test_pure_xxhash_fallback_vectors(self):
+        # 纯 Python 兜底已知向量（空输入）+ 分块一致性
+        # Pure-Python fallback known vectors (empty input) + chunk consistency
+        for algo, expected in (("xxh64", "ef46db3751d8e999"),
+                               ("xxh3", "2d06800538d394c2"),
+                               ("xxh128", "99aa06d3014798d86001c324468d497f")):
+            h = jdit.pure_xxhash(algo)
+            h.update(b"")
+            self.assertEqual(h.hexdigest(), expected, algo)
+        data = bytes(range(256)) * 20
+        for algo in ("xxh64", "xxh3", "xxh128"):
+            whole = jdit.pure_xxhash(algo)
+            whole.update(data)
+            chunked = jdit.pure_xxhash(algo)
+            for i in range(0, len(data), 13):
+                chunked.update(data[i:i + 13])
+            self.assertEqual(whole.hexdigest(), chunked.hexdigest(), algo)
+
+    def test_xxh3_check_and_continuation_inherits_algo(self):
+        # 别人写的 xxh3 清单（tuu 同口径）：无 xxhash 库也能验；续写沿用 xxh3 标 verified
+        # Foreign xxh3 manifest (tuu basis): verifies without the xxhash library;
+        # continuation inherits xxh3 and marks verified.
+        r1 = jdit.create_mhl(self.media, algo="xxh3")
+        entries = jdit.parse_mhl(r1["manifest"])
+        self.assertTrue(all("xxh3" in e["hashes"] for e in entries))
+        proc, data = self.run_json("verify", "mhl", "check",
+                                   "--mhl", r1["manifest"], "--dir", self.media)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(data["result"]["pass"])
+        # 不指定算法续写：沿用 xxh3，未改文件 verified，改过的文件 failed
+        # Continuation without --algo inherits xxh3; unchanged verified, changed failed
+        with open(os.path.join(self.media, "a&b.mov"), "wb") as f:
+            f.write(b"hellx")
+        r2 = jdit.create_mhl(self.media)
+        self.assertEqual(r2["algorithm"], "xxh3")
+        self.assertEqual(r2["actions"], {"verified": 1, "failed": 1})
+        entries2 = jdit.parse_mhl(r2["manifest"])
+        self.assertTrue(all("xxh3" in e["hashes"] for e in entries2))
+
+    def test_ignore_patterns_system_files(self):
+        # ._* 与系统目录整目录忽略，清单 ignore 模式齐全
+        # ._* and system directories ignored whole; manifest ignore patterns complete
+        with open(os.path.join(self.media, "._a&b.mov"), "wb") as f:
+            f.write(b"junk")
+        for d in (".Spotlight-V100", ".fseventsd", ".Trashes"):
+            os.makedirs(os.path.join(self.media, d))
+            with open(os.path.join(self.media, d, "x"), "wb") as f:
+                f.write(b"junk")
+        r = jdit.create_mhl(self.media, algo="md5")
+        self.assertEqual(r["files"], 2)
+        with open(r["manifest"], encoding="utf-8") as f:
+            text = f.read()
+        for pat in (".DS_Store", "._*", ".Spotlight-V100", ".fseventsd",
+                    ".Trashes", "ascmhl/"):
+            self.assertIn("<pattern>%s</pattern>" % pat, text)
+        proc, data = self.run_json("verify", "mhl", "check",
+                                   "--mhl", r["manifest"], "--dir", self.media)
+        self.assertTrue(data["result"]["pass"], proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

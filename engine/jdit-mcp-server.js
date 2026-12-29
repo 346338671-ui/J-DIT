@@ -6,7 +6,7 @@ const { mergeFiles, materialIndex, verifyFiles, silverstackExport } = require('.
 
 const TOOLS = [{
   name: 'merge_sheets',
-  description: '合并场记单与摄影场记单（CSV/XLSX），输出合并 CSV（末尾 JD-ID 列）并返回匹配统计、未匹配与 ID 冲突清单。 / Merge the script sheet and camera sheet (CSV/XLSX), write the merged CSV (JD-ID column last) and return match statistics plus unmatched and ID-conflict lists.',
+  description: '合并场记单与摄影场记单（CSV/XLSX），输出合并 CSV（末尾 JD-ID 列）并返回匹配统计、未匹配、ID 冲突与没读进来的行清单（dropped，行号/原因）。 / Merge the script sheet and camera sheet (CSV/XLSX), write the merged CSV (JD-ID column last) and return match statistics plus unmatched, ID-conflict and dropped-row (line/reason) lists.',
   inputSchema: { type: 'object', properties: {
     script_file: { type: 'string', description: '场记单文件绝对路径 / Absolute path of the script sheet file' },
     camera_file: { type: 'string', description: '摄影场记单文件绝对路径 / Absolute path of the camera sheet file' },
@@ -15,7 +15,7 @@ const TOOLS = [{
   }, required: ['script_file', 'camera_file'] }
 }, {
   name: 'material_index_export',
-  description: '把 Silverstack 导出的 CSV（可多份）整理导出为素材检索表 XLSX（成品格式）。 / Turn Silverstack-exported CSVs (one or more) into a material index XLSX (finished format).',
+  description: '把 Silverstack 导出的 CSV（可多份）整理导出为素材检索表 XLSX（成品格式）；非素材行/拆不出卷号的行进 dropped 清单（行号/原因），不静默丢弃。 / Turn Silverstack-exported CSVs (one or more) into a material index XLSX (finished format); non-media rows and rows with no derivable reel go to the dropped list (line/reason), never silently discarded.',
   inputSchema: { type: 'object', properties: {
     csv_files: { type: 'array', items: { type: 'string' }, description: 'Silverstack CSV 文件绝对路径列表 / Absolute paths of the Silverstack CSV files' },
     out_file: { type: 'string', description: '输出 XLSX 路径 / Output XLSX path' }
@@ -30,7 +30,7 @@ const TOOLS = [{
   }, required: ['source_dir', 'target_dir'] }
 }, {
   name: 'silverstack_export',
-  description: '合并场记单与摄影单后，导出 Silverstack 可识别的元数据导入 CSV（Name/Scene/Shot/Take/Camera/Label/Comment/Reel/Tape 列）。 / Merge the script and camera sheets, then export a Silverstack metadata-import CSV (Name/Scene/Shot/Take/Camera/Label/Comment/Reel/Tape columns).',
+  description: '合并场记单与摄影单后，导出 Silverstack 可识别的元数据导入 CSV（Name/Scene/Shot/Take/Camera/Label/Comment/Notes/Reel/Tape/Shooting Date 列），返回含没读进来的行清单 dropped。 / Merge the script and camera sheets, then export a Silverstack metadata-import CSV (Name/Scene/Shot/Take/Camera/Label/Comment/Notes/Reel/Tape/Shooting Date columns); result includes dropped rows not read in.',
   inputSchema: { type: 'object', properties: {
     script_file: { type: 'string', description: '场记单文件绝对路径 / Absolute path of the script sheet file' },
     camera_file: { type: 'string', description: '摄影场记单文件绝对路径 / Absolute path of the camera sheet file' },

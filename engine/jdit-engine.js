@@ -11,7 +11,7 @@ function loadEngine() {
   const html = fs.readFileSync(HTML, 'utf8');
   const scripts = [...html.matchAll(/<script(?![^>]*src)[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
   const doc = { getElementById: () => ({ style: {}, classList: { add() {}, remove() {} }, addEventListener() {}, appendChild() {}, querySelectorAll: () => [] }), querySelectorAll: () => [], addEventListener() {}, createElement: () => ({ style: {}, classList: { add() {}, remove() {} }, appendChild() {}, click() {}, remove() {} }), body: { appendChild() {} } };
-  const code = scripts.join('\n') + '\n;module.exports={parseScriptCSV,parseCameraCSV,parseScriptReportFormat,mergeRecords,miState,parseMaterialCSV,aggregateMiRows,rebuildMiColumnDefs,exportMaterialIndexXLSXFrom,exportOkList,exportDrylabCSV,findHeaderRowIndex,findFieldIndex,inferEmptyColumnNames,jdAssetId,ensureRecordAssetId,detectAssetIdConflicts,checkCameraParams,normalizeShootingDate,clipFromAssetName,backfillAssetIds,normalizeClip,setRecords:(s,c)=>{scriptRecords=s;cameraRecords=c;},setDownloadCapture:(f)=>{window.__downloadCapture=f;}};';
+  const code = scripts.join('\n') + '\n;module.exports={parseScriptCSV,parseCameraCSV,parseScriptReportFormat,mergeRecords,miState,parseMaterialCSV,aggregateMiRows,rebuildMiColumnDefs,exportMaterialIndexXLSXFrom,exportOkList,exportDrylabCSV,JDIT_FIELD_ALIASES,JDIT_COLMAP_FIELDS,DRYLAB_RESERVED_COLUMNS,findHeaderRowIndex,findFieldIndex,inferEmptyColumnNames,jdAssetId,ensureRecordAssetId,detectAssetIdConflicts,checkCameraParams,normalizeShootingDate,clipFromAssetName,backfillAssetIds,normalizeClip,setRecords:(s,c)=>{scriptRecords=s;cameraRecords=c;},setDownloadCapture:(f)=>{window.__downloadCapture=f;}};';
   const fn = new Function('module','exports','window','document','localStorage','navigator','alert','confirm','XLSX','console', code);
   const mod = { exports: {} };
   try { fn(mod, mod.exports, { addEventListener() {} }, doc, { getItem: () => null, setItem() {}, removeItem() {} }, {}, () => {}, () => true, XLSX, { log() {}, warn() {}, error() {} }); }
@@ -27,6 +27,17 @@ function rowsOf(file) {
   return rows;
 }
 function requireRecords(records, file, label) { if (!records.length) throw new Error(label + '没有解析出任何记录：' + path.basename(file) + '（检查表头列名/列映射）/ No records parsed from ' + label + ': ' + path.basename(file) + ' (check header names / column mapping)'); return records; }
+// 丢弃行报告透传：解析器挂在记录数组上的 droppedRows/skippedRows 进结果清单，
+// CLI 据此标退出码异常，不静默。原始文件只读。
+// Dropped-row report pass-through: droppedRows/skippedRows attached by the
+// parsers enter the result list so the CLI flags exit-code anomalies instead
+// of staying silent. Source files stay read-only.
+function droppedOf(records, source) {
+  return ((records && records.droppedRows) || []).map(d => ({ source, line: d.line, reason: d.reason, detail: d.detail || d.name || '' }));
+}
+function skippedOf(records, source) {
+  return ((records && records.skippedRows) || []).map(d => ({ source, line: d.line, reason: d.reason }));
+}
 function toCSV(records) {
   const cols = ['status','scene','shot','take','filename','reel','clip','cameraLabel','okNg','comment','notes','lens','iso','tStop','fps','colorTemperature','zoom','mismatchDesc','JD-ID'];
   const esc = v => { v = v === undefined || v === null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
@@ -41,7 +52,7 @@ function mergeFiles(scriptFile, cameraFile, outFile, colMaps, shootingDate) {
   const merged = eng.mergeRecords(shootingDate || '');
   const stats = {}; merged.forEach(m => stats[m.status] = (stats[m.status] || 0) + 1);
   if (outFile) fs.writeFileSync(outFile, '\ufeff' + toCSV(merged));
-  return { script: script.length, camera: camera.length, merged: merged.length, stats, unmatched: merged.filter(m => m.status && m.status.includes('only')).map(m => ({ status: m.status, scene: m.scene, shot: m.shot, take: m.take, filename: m.filename || m.clip || '', jd_id: m.jdId || '' })), conflicts: eng.detectAssetIdConflicts(merged).map(c => ({ jd_id: c.jdId, desc: c.desc, fields: c.fields })) };
+  return { script: script.length, camera: camera.length, merged: merged.length, stats, unmatched: merged.filter(m => m.status && m.status.includes('only')).map(m => ({ status: m.status, scene: m.scene, shot: m.shot, take: m.take, filename: m.filename || m.clip || '', jd_id: m.jdId || '' })), conflicts: eng.detectAssetIdConflicts(merged).map(c => ({ jd_id: c.jdId, desc: c.desc, fields: c.fields })), dropped: [...droppedOf(script, 'script'), ...droppedOf(camera, 'camera')], skipped: [...skippedOf(script, 'script'), ...skippedOf(camera, 'camera')] };
 }
 if (require.main === module) {
   const args = process.argv.slice(2);
@@ -63,7 +74,7 @@ async function materialIndex(csvFiles, outXlsx) {
   eng.exportMaterialIndexXLSXFrom(eng.miState.aggregated, path.basename(outXlsx));
   if (!captured) throw new Error('导出失败：没有生成文件 / Export failed: no file was generated');
   fs.writeFileSync(outXlsx, Buffer.from(captured.bytes));
-  return { files: csvFiles.length, clips: eng.miState.rows.length, groups: eng.miState.aggregated.length, conflicts: eng.detectAssetIdConflicts(eng.miState.rows).map(c => ({ jd_id: c.jdId, desc: c.desc, fields: c.fields })), out: outXlsx };
+  return { files: csvFiles.length, clips: eng.miState.rows.length, groups: eng.miState.aggregated.length, conflicts: eng.detectAssetIdConflicts(eng.miState.rows).map(c => ({ jd_id: c.jdId, desc: c.desc, fields: c.fields })), dropped: eng.miState.parsedData.flatMap(d => (d.droppedRows || []).map(x => ({ source: d.fileName, line: x.line, reason: x.reason, detail: x.detail || x.name || '' }))), out: outXlsx };
 }
 function listFiles(dir, base, out) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -105,38 +116,26 @@ function silverstackExport(scriptFile, cameraFile, outFile, shootingDate, colMap
   });
   fs.writeFileSync(outFile, '\ufeff' + lines.join('\n') + '\n');
   const stats = {}; merged.forEach(m => stats[m.status] = (stats[m.status] || 0) + 1);
-  return { rows: merged.length, stats, unmatched: merged.filter(m => m.status && m.status.includes('only')).map(m => ({ status: m.status, scene: m.scene, shot: m.shot, take: m.take, filename: m.filename || m.clip || '', jd_id: m.jdId || '' })), conflicts: eng.detectAssetIdConflicts(merged).map(c => ({ jd_id: c.jdId, desc: c.desc, fields: c.fields })), out: outFile };
+  return { rows: merged.length, stats, unmatched: merged.filter(m => m.status && m.status.includes('only')).map(m => ({ status: m.status, scene: m.scene, shot: m.shot, take: m.take, filename: m.filename || m.clip || '', jd_id: m.jdId || '' })), conflicts: eng.detectAssetIdConflicts(merged).map(c => ({ jd_id: c.jdId, desc: c.desc, fields: c.fields })), dropped: [...droppedOf(script, 'script'), ...droppedOf(camera, 'camera')], skipped: [...skippedOf(script, 'script'), ...skippedOf(camera, 'camera')], out: outFile };
 }
 module.exports.silverstackExport = silverstackExport;
 
 // ===== CLI 增量（CLI 用；不改变上面 4 个 MCP 工具行为） =====
 // CLI additions (for the CLI; do not change the 4 MCP tools above)
-const SCRIPT_FIELDS = {
-  scene: ['scene', 'scenes', '场', '景'], shot: ['shot', '镜'], take: ['take', '次', '条'],
-  filename: ['filename', 'file', '文件名', 'filenamebase', 'clipname', 'clip name', '硬盘号/文件号', '硬盘号', '文件号', '素材号', '素材编号'],
-  reel: ['reel', 'reel number', 'reelnumber', '卷号'], clip: ['clip', 'clip number', 'clipnumber', '条号'],
-  cameraLabel: ['camera label', 'cameralabel', '机位', '机位号', 'camera letter', 'cameraletter', 'camera'],
-  comment: ['comment', 'content', '内容', 'description'], notes: ['notes', 'note', '备注', 'remark', 'remarks'],
-  label: ['ok', 'ng', 'label', 'ok/ng', 'status', '结果', '成绩', 'circled', 'rating', 'grade'], tags: ['tag', 'tags', '标签'],
-  shotSize: ['shot size', '景别', 'shotsize'], atmosphere: ['int/ext', 'day/night', 'atmosphere', '气氛', '日/夜'],
-};
-const CAMERA_FIELDS = {
-  filename: ['filename', 'file', '文件名', 'filenamebase', 'filename base', 'clipname', 'clip name', '卷文件号'],
-  scene: ['scene', 'scenes', '场', '景'], shot: ['shot', '镜'], take: ['take', '次', '条'],
-  clip: ['clip', 'clip number', 'clip no', '条号'], reel: ['reel', 'reel name', '卷号'],
-  cameraName: ['camera', 'camera name', 'cameraname', '摄影机', 'camera id'],
-  cameraLabel: ['camera letter', 'cameraletter', '机位', 'cam'],
-  lens: ['lens type', 'lenstype', '镜头类型', 'lens', '镜头'], iso: ['iso', 'ei', 'sensitivity', '感光度'],
-  zoom: ['focal length', 'focallength', '焦段', 'zoom'],
-  colorTemperature: ['color temp', 'colortemp', 'colorTemperature', '色温', 'temperature', 'white balance', 'whitebalance', 'kelvin', 'wb'],
-  shutterAngle: ['shutter angle', 'shutterangle', 'shutter', '快门角度', '快门'],
-  tStop: ['t stop', 'tstop', 'stop', 't光圈', '光圈', '光孔', 'aperture', 'iris'],
-  fps: ['fps', 'frame rate', 'framerate', '帧速', '帧率'],
-  filters: ['filter', 'filters', 'nd', '内置nd', '滤色片'],
-  notes: ['notes', 'note', 'cameraTakeNotes', '备注', 'remark', 'remarks'],
-  label: ['ok', 'ng', 'label', 'ok/ng', 'status', 'tags', '结果', 'rating', 'grade'],
-};
+// 别名表单一事实源在 Workbench（JDIT_FIELD_ALIASES），inspect 与解析共用，
+// 不再在 engine 另维护一份。旧预设字段 lens 归一到 lensType。
+// The alias single source of truth lives in the Workbench
+// (JDIT_FIELD_ALIASES); inspect and parsing share it, engine keeps no second
+// copy. Legacy preset field "lens" normalizes to lensType.
+function normalizeColMap(colMap) {
+  if (!colMap) return colMap;
+  const out = { ...colMap };
+  if (out.lensType === undefined && out.lens !== undefined) out.lensType = out.lens;
+  delete out.lens;
+  return out;
+}
 function inspectSheet(file, typeHint, colMap) {
+  colMap = normalizeColMap(colMap);
   const eng = loadEngine();
   const rows = rowsOf(file);
   const headerIdx = eng.findHeaderRowIndex(rows);
@@ -150,26 +149,31 @@ function inspectSheet(file, typeHint, colMap) {
     const scriptScore = ['ok/ng', 'comment', '内容', '成绩', 'framing', '景别'].filter(k => lower.some(h => h.includes(k))).length;
     kind = camScore > scriptScore ? 'camera' : 'script';
   }
-  const fields = kind === 'camera' ? CAMERA_FIELDS : SCRIPT_FIELDS;
+  const fields = eng.JDIT_FIELD_ALIASES[kind];
   const recognized = {}, usedIdx = new Set();
-  for (const [field, names] of Object.entries(fields)) {
-    let idx = (colMap && colMap[field] !== undefined && colMap[field] !== null) ? colMap[field] : eng.findFieldIndex(header, names);
+  for (const field of eng.JDIT_COLMAP_FIELDS[kind]) {
+    let idx = (colMap && colMap[field] !== undefined && colMap[field] !== null) ? colMap[field] : eng.findFieldIndex(header, fields[field]);
+    // 摄影 filename 与解析同口径：完整文件名列找不到才用兜底别名
+    // Camera filename matches the parser: fallback aliases only when no
+    // full filename column exists.
+    if (idx < 0 && kind === 'camera' && field === 'filename') idx = eng.findFieldIndex(header, fields.filenameFallback);
     if (idx >= 0 && idx < header.length) { recognized[field] = { index: idx, header: header[idx] }; usedIdx.add(idx); }
   }
   const unrecognized = header.map((h, i) => ({ index: i, header: h })).filter(x => x.header && !usedIdx.has(x.index));
-  let scriptCount = 0, cameraCount = 0, parseError = '';
-  try { scriptCount = eng.parseScriptCSV(rows.map(r => r.slice()), kind === 'script' ? colMap : undefined).length; } catch (e) { parseError = String(e.message || e); }
-  try { cameraCount = eng.parseCameraCSV(rows.map(r => r.slice()), kind === 'camera' ? colMap : undefined).length; } catch (e) { if (!parseError) parseError = String(e.message || e); }
+  let scriptCount = 0, cameraCount = 0, parseError = '', droppedRows = [], skippedRows = [];
+  try { const recs = eng.parseScriptCSV(rows.map(r => r.slice()), kind === 'script' ? colMap : undefined); scriptCount = recs.length; if (kind === 'script') { droppedRows = recs.droppedRows || []; skippedRows = recs.skippedRows || []; } } catch (e) { parseError = String(e.message || e); }
+  try { const recs = eng.parseCameraCSV(rows.map(r => r.slice()), kind === 'camera' ? colMap : undefined); cameraCount = recs.length; if (kind === 'camera') { droppedRows = recs.droppedRows || []; skippedRows = recs.skippedRows || []; } } catch (e) { if (!parseError) parseError = String(e.message || e); }
   const records = kind === 'camera' ? cameraCount : scriptCount;
   const warnings = [];
   if (!recognized.filename) warnings.push('未识别到文件名列（filename）/ Filename column not recognized (filename)');
   if (!recognized.scene) warnings.push('未识别到场号列（scene）/ Scene column not recognized (scene)');
   if (records === 0) warnings.push('按' + (kind === 'camera' ? '摄影单' : '场记单') + '解析出 0 条记录，检查表头/列映射 / Parsed 0 records as ' + kind + '; check header / column mapping');
+  if (droppedRows.length) warnings.push('有 ' + droppedRows.length + ' 行没读进来，清单见 dropped_rows / ' + droppedRows.length + ' row(s) were not read in; see dropped_rows');
   return {
     file, format: path.extname(file).toLowerCase().replace('.', ''), kind,
     rows: rows.length, header_row: headerIdx, header, recognized, unrecognized,
     records, parse_counts: { script: scriptCount, camera: cameraCount },
-    col_map_applied: colMap || null, warnings, parse_error: parseError || null,
+    col_map_applied: colMap || null, dropped_rows: droppedRows, skipped_rows: skippedRows, warnings, parse_error: parseError || null,
   };
 }
 function captureDownload(eng) {
@@ -179,18 +183,19 @@ function captureDownload(eng) {
 }
 async function loadMaterialRows(csvFiles) {
   const eng = loadEngine();
-  const rows = [], headers = [];
+  const rows = [], headers = [], dropped = [];
   for (const f of csvFiles) {
     const parsed = await eng.parseMaterialCSV({ name: path.basename(f), text: async () => fs.readFileSync(f, 'utf8') });
     parsed.headers.forEach(h => { if (!headers.includes(h)) headers.push(h); });
     parsed.rows.forEach(r => rows.push(r));
+    (parsed.droppedRows || []).forEach(x => dropped.push({ source: parsed.fileName, line: x.line, reason: x.reason, detail: x.detail || x.name || '' }));
   }
   if (!rows.length) throw new Error('Silverstack CSV 没有解析出任何素材行（检查文件是否为 Silverstack 导出 CSV）/ No material rows parsed from the Silverstack CSV (check the file is a Silverstack export CSV)');
-  return { eng, rows, headers };
+  return { eng, rows, headers, dropped };
 }
 async function materialRows(csvFiles) {
-  const { eng, rows, headers } = await loadMaterialRows(csvFiles);
-  return { files: csvFiles.length, clips: rows.length, headers, rows, conflicts: eng.detectAssetIdConflicts(rows).map(c => ({ jd_id: c.jdId, desc: c.desc, fields: c.fields })) };
+  const { eng, rows, headers, dropped } = await loadMaterialRows(csvFiles);
+  return { files: csvFiles.length, clips: rows.length, headers, rows, dropped, conflicts: eng.detectAssetIdConflicts(rows).map(c => ({ jd_id: c.jdId, desc: c.desc, fields: c.fields })) };
 }
 function materialExportRows(rows, outXlsx) {
   if (!rows || !rows.length) throw new Error('状态库里没有素材行，先 material append / No material rows in the store; run material append first');
@@ -212,13 +217,13 @@ function countCsvLines(text) {
   return String(text).replace(/^\ufeff/, '').split(/\r?\n/).filter(l => l.trim()).length;
 }
 async function exportOkListFromCsv(csvFiles, outFile) {
-  const { eng, rows } = await loadMaterialRows(csvFiles);
+  const { eng, rows, dropped } = await loadMaterialRows(csvFiles);
   eng.miState.rows = rows;
   const box = captureDownload(eng);
   eng.exportOkList();
   if (!box.captured) throw new Error('没有找到 Label/Tags 为 OK/KP/KEEP 的条目，未生成 OK 清单 / No items with Label/Tags OK/KP/KEEP found; OK list not generated');
   fs.writeFileSync(outFile, box.captured.content);
-  return { rows: countCsvLines(box.captured.content) - 1, source_rows: rows.length, conflicts: eng.detectAssetIdConflicts(rows).map(c => ({ jd_id: c.jdId, desc: c.desc, fields: c.fields })), out: outFile, suggested_name: box.captured.filename };
+  return { rows: countCsvLines(box.captured.content) - 1, source_rows: rows.length, dropped, conflicts: eng.detectAssetIdConflicts(rows).map(c => ({ jd_id: c.jdId, desc: c.desc, fields: c.fields })), out: outFile, suggested_name: box.captured.filename };
 }
 function mergedRecordsFromCsv(file) {
   const rows = rowsOf(file);
@@ -262,10 +267,10 @@ function exportDrylabFromMerged(mergedFile, outFile, includeScript, includeCamer
     cameraNotes: r.notes || '', comment: r.comment || '', manufacture: r.manufacture || '',
   }));
   const box = captureDownload(eng);
-  eng.exportDrylabCSV(records, path.basename(outFile), includeScript !== false, includeCamera !== false);
+  const dry = eng.exportDrylabCSV(records, path.basename(outFile), includeScript !== false, includeCamera !== false);
   if (!box.captured) throw new Error('Drylab 导出失败：没有生成文件 / Drylab export failed: no file was generated');
   fs.writeFileSync(outFile, box.captured.content);
-  return { rows: records.length, out: outFile };
+  return { rows: records.length, reserved_columns: (dry && dry.reservedColumns) || eng.DRYLAB_RESERVED_COLUMNS, out: outFile };
 }
 module.exports.inspectSheet = inspectSheet;
 module.exports.materialRows = materialRows;

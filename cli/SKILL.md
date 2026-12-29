@@ -34,8 +34,9 @@
 
 - 场记合并前先 `sheets inspect` 探查列识别；手写扫描 PDF 不能直接传入，先转录成
   CSV/XLSX，拿不准处标 (?)。未匹配条目不擅自删除或改名，清单弹给人工。
-- Silverstack 导入在人工确认合并结果后跑；摄影参数各自成列，不拼进 Comment
-  （引擎已保证，不要二次加工 CSV 把参数拼回去）。导出有未匹配也会退出码 1 并给清单。
+- Silverstack 导入在人工确认合并结果后跑；回填表只带场/镜/条/Label 成绩/
+  Comment/Notes，摄影参数在合并 CSV 各自成列不拼进 Comment，Silverstack 侧
+  靠素材原生元数据。导出有未匹配也会退出码 1 并给清单。
 - 素材检索表逐日累积、杀青交制片；**这不是 OK 选择，不要从中筛 OK 条目**
   （OK 清单是单独命令 `sheets export ok-list`、单独产出）。
 - verify 只用于小文件拷贝核对与 MHL 复核，素材校验由 Silverstack 完成；
@@ -112,27 +113,27 @@
 
 ### `jdit sheets merge` [写新文件]
 
-合并场记单与摄影场记单，返回匹配统计与未匹配清单；合并 CSV 末尾带 JD-ID 列（--date 为拍摄日，缺省空日期段）；有未匹配或 ID 冲突退出码 1
+合并场记单与摄影场记单，返回匹配统计、未匹配清单与没读进来的行清单（dropped，行号/原因）；合并 CSV 末尾带 JD-ID 列（--date 为拍摄日，缺省空日期段）；有未匹配、ID 冲突或丢弃行退出码 1
 
 - 用法：`jdit sheets merge --script <场记单> --camera <摄影单> --out <合并.csv> [--date YYYY-MM-DD] [--map-preset <名>] [--force] [--json]`
 - 参数：`--script`（必填） 场记单 CSV/XLSX；`--camera`（必填） 摄影场记单 CSV/XLSX；`--out`（必填） 合并结果 CSV；`--date` 拍摄日期 YYYY-MM-DD（JD-ID 身份的一部分）；`--force` 允许覆盖已有输出；`--json` JSON 输出
-- 输出：`script`, `camera`, `merged`, `stats`, `unmatched`, `conflicts`, `out`
+- 输出：`script`, `camera`, `merged`, `stats`, `unmatched`, `conflicts`, `dropped`, `skipped`, `out`
 
 ### `jdit sheets export silverstack` [写新文件]
 
-合并后导出 Silverstack 可识别的元数据导入 CSV；摄影参数各自成列，不拼进 Comment
+合并后导出 Silverstack 可识别的元数据导入 CSV（场/镜/条/Label 成绩/Comment/Notes 回填，摄影参数在合并 CSV 各自成列、Silverstack 侧靠素材原生元数据）
 
 - 用法：`jdit sheets export silverstack --script <场记单> --camera <摄影单> --out <导入.csv> [--date YYYY-MM-DD] [--map-preset <名>] [--force] [--json]`
 - 参数：`--script`（必填） 场记单 CSV/XLSX；`--camera`（必填） 摄影场记单 CSV/XLSX；`--out`（必填） 输出 CSV；`--date` 拍摄日期 YYYY-MM-DD；`--force` 允许覆盖已有输出；`--json` JSON 输出
-- 输出：`rows`, `stats`, `unmatched`, `conflicts`, `out`
+- 输出：`rows`, `stats`, `unmatched`, `conflicts`, `dropped`, `skipped`, `out`
 
 ### `jdit material build` [写新文件]
 
-把 Silverstack 导出的 CSV（可多份）整理成素材检索表 XLSX；检索表不是 OK 选择，不筛 OK 条目
+把 Silverstack 导出的 CSV（可多份）整理成素材检索表 XLSX；检索表不是 OK 选择，不筛 OK 条目；非素材行/拆不出卷号的行列 dropped 清单（行号/原因）并退出码 1，不静默丢弃
 
 - 用法：`jdit material build --csv <Silverstack.csv>... --out <检索表.xlsx> [--force] [--json]`
 - 参数：`--csv`（必填） Silverstack CSV，可重复或跟多个文件；`--out`（必填） 输出 XLSX；`--force` 允许覆盖已有输出；`--json` JSON 输出
-- 输出：`files`, `clips`, `groups`, `conflicts`, `out`
+- 输出：`files`, `clips`, `groups`, `conflicts`, `dropped`, `out`
 
 ### `jdit verify compare` [只读]
 
@@ -176,15 +177,15 @@
 
 ### `jdit sheets inspect` [只读]
 
-探查场记/摄影单：格式、行数、表头行、识别/未识别列、解析条数；解析 0 条退出码 1 并给警告清单
+探查场记/摄影单：格式、行数、表头行、识别/未识别列（与解析共用别名单一事实源，全部字段可手动映射）、解析条数与没读进来的行清单；解析 0 条或有丢弃行退出码 1 并给警告清单
 
 - 用法：`jdit sheets inspect <文件> [--type script|camera] [--map-preset <名>] [--json]`
 - 参数：`<文件>`（必填） 场记单或摄影单 CSV/XLSX；`--type` script 或 camera，缺省自动判断；`--map-preset` 按列映射预设校验；`--json` JSON 输出
-- 输出：`file`, `format`, `kind`, `rows`, `header_row`, `header`, `recognized`, `unrecognized`, `records`, `parse_counts`, `warnings`
+- 输出：`file`, `format`, `kind`, `rows`, `header_row`, `header`, `recognized`, `unrecognized`, `records`, `parse_counts`, `dropped_rows`, `skipped_rows`, `warnings`
 
 ### `jdit sheets map save` [写新文件（状态目录）]
 
-保存手动列映射预设到状态目录 presets（字段 scene/shot/take/reel/clip/filename 等，值为列下标）
+保存手动列映射预设到状态目录 presets（全部解析字段都可指定：场记 scene/shot/take/filename/reel/clip/cameraLabel/comment/notes/label/tags/atmosphere/shotSize/manufacture，摄影另含 cameraStart/actionStart/actionEnd/lensType/zoom/focus/filters/externalND/lut/cameraName/colorTemperature/shutterAngle/iso/tStop/fps/recordingFormat/aspectRatio/movement/description/shotNotes；值为列下标）
 
 - 用法：`jdit sheets map save --name <名> [--script-map scene=0,shot=1,...] [--camera-map filename=0,...] [--force] [--json]`
 - 参数：`--name`（必填） 预设名；`--script-map` 场记单列映射 字段=列下标 逗号分隔；`--camera-map` 摄影单列映射；`--force` 允许覆盖同名预设；`--json` JSON 输出
@@ -224,27 +225,27 @@
 
 ### `jdit sheets export ok-list` [写新文件]
 
-导出 OK 清单（成绩 token 含 OK/KP/KEEP 即进，KEEP/OK、NG/OK 等组合也进，复用 Workbench exportOkList 口径）；无符合条目明确报错退出 3
+导出 OK 清单（成绩 token 含 OK/KP/KEEP 即进，KEEP/OK、NG/OK 等组合也进，复用 Workbench exportOkList 口径；表头中英同格对照、列数列序不变）；--csv 读入有丢弃行列 dropped 清单并退出码 1；无符合条目明确报错退出 3
 
 - 用法：`jdit sheets export ok-list (--csv <Silverstack.csv>... | --merged <合并.csv>) --out <OK清单.csv> [--force] [--json]`
 - 参数：`--csv` Silverstack CSV，可多份；`--merged` 或合并 CSV；`--out`（必填） 输出 CSV；`--force` 允许覆盖；`--json` JSON 输出
-- 输出：`rows`, `source_rows`, `out`
+- 输出：`rows`, `source_rows`, `conflicts`, `dropped`, `out`
 
 ### `jdit sheets export drylab` [写新文件]
 
-导出 Drylab Set Report CSV（复用 Workbench exportDrylabCSV）
+导出 Drylab Set Report CSV（复用 Workbench exportDrylabCSV）；pan/tilt/经纬度/人员等预留列本工具不填，结果 reserved_columns 明列
 
 - 用法：`jdit sheets export drylab --merged <合并.csv> --out <Drylab.csv> [--no-script] [--no-camera] [--force] [--json]`
 - 参数：`--merged`（必填） 合并 CSV；`--out`（必填） 输出 CSV；`--no-script` 不含场记 tags；`--no-camera` 不含摄影备注；`--force` 允许覆盖；`--json` JSON 输出
-- 输出：`rows`, `out`
+- 输出：`rows`, `reserved_columns`, `out`
 
 ### `jdit material append` [写新文件（状态库）]
 
-当日 Silverstack CSV 累积进状态库（按 JD-ID 去重：同 ID 内容变了更新、没变算重复，TC/场/镜/条冲突进清单退出码 1）；--out 同时导出累积检索表
+当日 Silverstack CSV 累积进状态库（按 JD-ID 去重：同 ID 内容变了更新、没变算重复，TC/场/镜/条冲突进清单退出码 1；非素材行/拆不出卷号的行列 dropped 清单并退出码 1，不静默丢弃）；--out 同时导出累积检索表
 
 - 用法：`jdit material append --day YYYY-MM-DD --csv <Silverstack.csv>... [--out <累积检索表.xlsx>] [--force] [--json]`
 - 参数：`--day`（必填） 拍摄日期 YYYY-MM-DD；`--csv`（必填） Silverstack CSV，可多份；`--out` 同时导出累积检索表 XLSX；`--force` 允许覆盖 --out；`--json` JSON 输出
-- 输出：`day`, `added`, `duplicates`, `updated`, `conflicts`, `total`, `state`, `export`
+- 输出：`day`, `added`, `duplicates`, `updated`, `conflicts`, `dropped`, `total`, `state`, `export`
 
 ### `jdit material search` [只读]
 
@@ -288,10 +289,10 @@
 
 ### `jdit verify mhl create` [写新文件]
 
-生成 ASC MHL v2.0 清单：缺省在目录下建/追加 ascmhl 历史（NNNN_文件夹_日期_时间Z.mhl + ascmhl_chain.xml），--out 生成独立清单；默认算法 xxh64（无 xxhash 库时 md5），忽略 .DS_Store 与 ascmhl 目录，符号链接跳过并报告
+生成 ASC MHL v2.0 清单：缺省在目录下建/追加 ascmhl 历史（NNNN_文件夹_日期_时间Z.mhl + ascmhl_chain.xml），--out 生成独立清单；默认算法 xxh64，续写沿用上一代算法（如 tuu 的 xxh3），无 xxhash 库时纯 Python 兜底不降级；忽略 .DS_Store、._* 与 ascmhl/.Spotlight-V100/.fseventsd/.Trashes 目录，符号链接跳过并报告
 
 - 用法：`jdit verify mhl create <目录> [--algo xxh64|xxh3|xxh128|md5|sha1|c4] [--process in-place|transfer] [--out <文件.mhl>] [--force] [--json]`
-- 参数：`<目录>`（必填） 素材目录（清单范围）；`--algo` 哈希算法，缺省 xxh64 无库时 md5；`--process` in-place（缺省）或 transfer；`--out` 独立清单输出路径，不建历史；`--force` 允许覆盖 --out；`--json` JSON 输出
+- 参数：`<目录>`（必填） 素材目录（清单范围）；`--algo` 哈希算法，缺省 xxh64，续写沿用上一代；`--process` in-place（缺省）或 transfer；`--out` 独立清单输出路径，不建历史；`--force` 允许覆盖 --out；`--json` JSON 输出
 - 输出：`dir`, `manifest`, `chain`, `generation`, `algorithm`, `files`, `actions`, `skipped_symlinks`
 
 ### `jdit verify mhl parse` [只读]

@@ -15,6 +15,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JDIT = os.path.join(ROOT, "jdit")
 SMOKE = os.path.join(ROOT, "tests", "fixtures", "mcp-smoke-20261218")
+REAL = os.path.join(ROOT, "tests", "fixtures", "real-fixture")
 
 P0_COMMANDS = ["--version", "doctor", "capabilities", "schema", "mcp serve",
                "sheets merge", "sheets export silverstack", "material build",
@@ -108,9 +109,20 @@ class CliTest(unittest.TestCase):
         self.assertTrue(os.path.isabs(r["out"]))
         self.assertGreater(os.path.getsize(out), 0)
 
-    # 真实剧组样本不随公开仓发布，合并回归由合成样本 test_sheets_merge_smoke 覆盖。
-    # Real production samples do not ship with the public repo; merge regression is covered by
-    # synthetic test_sheets_merge_smoke.
+    def test_sheets_merge_real(self):
+        out = self.out("real-merged.csv")
+        proc, data = self.run_json(
+            "sheets", "merge",
+            "--script", os.path.join(REAL, "01-script.csv"),
+            "--camera", os.path.join(REAL, "02-camera.csv"),
+            "--out", out)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        r = data["result"]
+        self.assertEqual(r["script"], 72)
+        self.assertEqual(r["camera"], 61)
+        matched = r["merged"] - len(r["unmatched"])
+        self.assertEqual(matched, 61)
+        self.assertGreater(os.path.getsize(out), 0)
 
     def test_silverstack_export_and_material_build(self):
         ss = self.out("silverstack.csv")
@@ -687,9 +699,9 @@ class CliP2Test(unittest.TestCase):
 
 class ResolveScriptEnvTest(unittest.TestCase):
     """resolve-current 的达芬奇脚本路径选择：Studio 优先、尊重有效环境变量、纠正无效的。
-    回归 2026-12-18 作者 Mac（Studio 版）dlopen 普通版路径失败。
+    回归 2026-12-18 Jamie 的 Mac（Studio 版）dlopen 普通版路径失败。
     resolve-current DaVinci scripting path choice: Studio first, respect valid env vars, correct
-    invalid ones. Regression for 2026-12-18 author Mac (Studio) dlopen failing on the
+    invalid ones. Regression for 2026-12-18 Jamie 的 Mac (Studio) dlopen failing on the
     free-edition path.
     """
 

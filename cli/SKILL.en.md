@@ -40,9 +40,10 @@ Look up one command with `jdit schema <command> --json`.
 - Before merging sheets, run `sheets inspect` to probe column recognition. Handwritten
   scanned PDFs cannot be passed directly; transcribe to CSV/XLSX first and mark
   uncertain spots with (?). Never delete or rename unmatched items automatically.
-- Run the Silverstack import only after a human confirms the merge. Camera parameters
-  stay in their own columns, never folded into Comment (the engine guarantees this;
-  do not re-process the CSV to fold them back). Unmatched rows still exit 1 with a list.
+- Run the Silverstack import only after a human confirms the merge. The write-back
+  carries scene/shot/take/Label grade/Comment/Notes only; camera parameters stay in
+  their own columns in the merged CSV, never folded into Comment, and come from
+  embedded media metadata on the Silverstack side. Unmatched rows still exit 1.
 - The material index accumulates day by day and goes to production at wrap;
   **it is not an OK selection — never filter OK takes from it** (the OK list is the
   separate `sheets export ok-list` command and output).
@@ -126,27 +127,27 @@ Start as an MCP server (exec the existing node engine/jdit-mcp-server.js, stdio 
 
 ### `jdit sheets merge` [writes new file]
 
-Merge the script sheet and camera sheet; returns match statistics and the unmatched list. The merged CSV ends with a JD-ID column (--date is the shooting day; empty date segment if omitted). Exit code 1 if anything is unmatched or ID conflicts exist
+Merge the script sheet and camera sheet; returns match statistics, the unmatched list and rows that were not read in (dropped, line/reason). The merged CSV ends with a JD-ID column (--date is the shooting day; empty date segment if omitted). Exit code 1 if anything is unmatched, ID conflicts exist or rows were dropped
 
 - Usage: `jdit sheets merge --script <script-sheet> --camera <camera-sheet> --out <merged.csv> [--date YYYY-MM-DD] [--map-preset <name>] [--force] [--json]`
 - Parameters: `--script` (required) Script sheet CSV/XLSX; `--camera` (required) Camera sheet CSV/XLSX; `--out` (required) Merged result CSV; `--date` Shooting date YYYY-MM-DD (part of the JD-ID identity); `--force` Allow overwriting existing output; `--json` JSON output
-- Output: `script`, `camera`, `merged`, `stats`, `unmatched`, `conflicts`, `out`
+- Output: `script`, `camera`, `merged`, `stats`, `unmatched`, `conflicts`, `dropped`, `skipped`, `out`
 
 ### `jdit sheets export silverstack` [writes new file]
 
-Merge, then export a Silverstack metadata-import CSV; camera parameters stay in their own columns, never folded into Comment
+Merge, then export a Silverstack metadata-import CSV (scene/shot/take/Label grade/Comment/Notes write-back; camera parameters stay in their own columns in the merged CSV and come from embedded media metadata on the Silverstack side)
 
 - Usage: `jdit sheets export silverstack --script <script-sheet> --camera <camera-sheet> --out <import.csv> [--date YYYY-MM-DD] [--map-preset <name>] [--force] [--json]`
 - Parameters: `--script` (required) Script sheet CSV/XLSX; `--camera` (required) Camera sheet CSV/XLSX; `--out` (required) Output CSV; `--date` Shooting date YYYY-MM-DD; `--force` Allow overwriting existing output; `--json` JSON output
-- Output: `rows`, `stats`, `unmatched`, `conflicts`, `out`
+- Output: `rows`, `stats`, `unmatched`, `conflicts`, `dropped`, `skipped`, `out`
 
 ### `jdit material build` [writes new file]
 
-Turn Silverstack-exported CSVs (one or more) into a material index XLSX; the index is not an OK selection and does not filter OK takes
+Turn Silverstack-exported CSVs (one or more) into a material index XLSX; the index is not an OK selection and does not filter OK takes. Non-media rows and rows with no derivable reel are listed in dropped (line/reason) with exit code 1, never silently discarded
 
 - Usage: `jdit material build --csv <Silverstack.csv>... --out <index.xlsx> [--force] [--json]`
 - Parameters: `--csv` (required) Silverstack CSV; repeatable or followed by multiple files; `--out` (required) Output XLSX; `--force` Allow overwriting existing output; `--json` JSON output
-- Output: `files`, `clips`, `groups`, `conflicts`, `out`
+- Output: `files`, `clips`, `groups`, `conflicts`, `dropped`, `out`
 
 ### `jdit verify compare` [read-only]
 
@@ -190,15 +191,15 @@ List rename batches (the undo log)
 
 ### `jdit sheets inspect` [read-only]
 
-Inspect a script/camera sheet: format, row count, header row, recognized/unrecognized columns, parsed record count; exit code 1 with warnings if 0 records parse
+Inspect a script/camera sheet: format, row count, header row, recognized/unrecognized columns (same alias single source of truth as parsing; every field can be mapped manually), parsed record count and rows not read in; exit code 1 with warnings if 0 records parse or rows were dropped
 
 - Usage: `jdit sheets inspect <file> [--type script|camera] [--map-preset <name>] [--json]`
 - Parameters: `<文件>` (required) Script or camera sheet CSV/XLSX; `--type` script or camera; auto-detected if omitted; `--map-preset` Validate against a column-mapping preset; `--json` JSON output
-- Output: `file`, `format`, `kind`, `rows`, `header_row`, `header`, `recognized`, `unrecognized`, `records`, `parse_counts`, `warnings`
+- Output: `file`, `format`, `kind`, `rows`, `header_row`, `header`, `recognized`, `unrecognized`, `records`, `parse_counts`, `dropped_rows`, `skipped_rows`, `warnings`
 
 ### `jdit sheets map save` [writes new file (state dir)]
 
-Save a manual column-mapping preset under the state dir presets/ (fields scene/shot/take/reel/clip/filename etc., values are column indexes)
+Save a manual column-mapping preset under the state dir presets/ (every parser field can be assigned: script scene/shot/take/filename/reel/clip/cameraLabel/comment/notes/label/tags/atmosphere/shotSize/manufacture, camera also cameraStart/actionStart/actionEnd/lensType/zoom/focus/filters/externalND/lut/cameraName/colorTemperature/shutterAngle/iso/tStop/fps/recordingFormat/aspectRatio/movement/description/shotNotes; values are column indexes)
 
 - Usage: `jdit sheets map save --name <name> [--script-map scene=0,shot=1,...] [--camera-map filename=0,...] [--force] [--json]`
 - Parameters: `--name` (required) Preset name; `--script-map` Script-sheet column map, field=index, comma-separated; `--camera-map` Camera-sheet column map; `--force` Allow overwriting a preset with the same name; `--json` JSON output
@@ -238,27 +239,27 @@ Camera-parameter anomaly check: within the same scene + camera, compare ISO/colo
 
 ### `jdit sheets export ok-list` [writes new file]
 
-Export the OK list (a take is included if its grade token contains OK/KP/KEEP, combinations like KEEP/OK and NG/OK included; same rule as Workbench exportOkList); explicit error exit 3 if nothing qualifies
+Export the OK list (a take is included if its grade token contains OK/KP/KEEP, combinations like KEEP/OK and NG/OK included; same rule as Workbench exportOkList; bilingual headers in the same cell, column count/order unchanged). With --csv, dropped source rows are listed in dropped with exit code 1; explicit error exit 3 if nothing qualifies
 
 - Usage: `jdit sheets export ok-list (--csv <Silverstack.csv>... | --merged <merged.csv>) --out <ok-list.csv> [--force] [--json]`
 - Parameters: `--csv` Silverstack CSVs, one or more; `--merged` Or a merged CSV; `--out` (required) Output CSV; `--force` Allow overwriting; `--json` JSON output
-- Output: `rows`, `source_rows`, `out`
+- Output: `rows`, `source_rows`, `conflicts`, `dropped`, `out`
 
 ### `jdit sheets export drylab` [writes new file]
 
-Export a Drylab Set Report CSV (reuses Workbench exportDrylabCSV)
+Export a Drylab Set Report CSV (reuses Workbench exportDrylabCSV); reserved columns such as pan/tilt/lat-long/crew are not filled by this tool and are listed in reserved_columns
 
 - Usage: `jdit sheets export drylab --merged <merged.csv> --out <Drylab.csv> [--no-script] [--no-camera] [--force] [--json]`
 - Parameters: `--merged` (required) Merged CSV; `--out` (required) Output CSV; `--no-script` Exclude script tags; `--no-camera` Exclude camera notes; `--force` Allow overwriting; `--json` JSON output
-- Output: `rows`, `out`
+- Output: `rows`, `reserved_columns`, `out`
 
 ### `jdit material append` [writes new file (state store)]
 
-Accumulate a day's Silverstack CSVs into the state store (deduplicated by JD-ID: changed content updates, unchanged counts as duplicate; TC/scene/shot/take conflicts go to a list with exit code 1); --out also exports the accumulated index
+Accumulate a day's Silverstack CSVs into the state store (deduplicated by JD-ID: changed content updates, unchanged counts as duplicate; TC/scene/shot/take conflicts go to a list with exit code 1; non-media rows and rows with no derivable reel are listed in dropped with exit code 1, never silently discarded); --out also exports the accumulated index
 
 - Usage: `jdit material append --day YYYY-MM-DD --csv <Silverstack.csv>... [--out <accumulated-index.xlsx>] [--force] [--json]`
 - Parameters: `--day` (required) Shooting date YYYY-MM-DD; `--csv` (required) Silverstack CSVs, one or more; `--out` Also export the accumulated index XLSX; `--force` Allow overwriting --out; `--json` JSON output
-- Output: `day`, `added`, `duplicates`, `updated`, `conflicts`, `total`, `state`, `export`
+- Output: `day`, `added`, `duplicates`, `updated`, `conflicts`, `dropped`, `total`, `state`, `export`
 
 ### `jdit material search` [read-only]
 
@@ -302,10 +303,10 @@ Compute a SHA-256 list for every file in a directory; can write a JSON file
 
 ### `jdit verify mhl create` [writes new file]
 
-Create an ASC MHL v2.0 manifest: by default builds/appends ascmhl history in the directory (NNNN_folder_date_timeZ.mhl + ascmhl_chain.xml); --out writes a standalone manifest. Default algorithm xxh64 (md5 when xxhash is unavailable); ignores .DS_Store and ascmhl directories; symlinks are skipped and reported
+Create an ASC MHL v2.0 manifest: by default builds/appends ascmhl history in the directory (NNNN_folder_date_timeZ.mhl + ascmhl_chain.xml); --out writes a standalone manifest. Default algorithm xxh64; continuation inherits the previous generation algorithm (e.g. tuu xxh3), with a pure-Python fallback instead of downgrading when xxhash is unavailable; ignores .DS_Store, ._* and ascmhl/.Spotlight-V100/.fseventsd/.Trashes directories; symlinks are skipped and reported
 
 - Usage: `jdit verify mhl create <dir> [--algo xxh64|xxh3|xxh128|md5|sha1|c4] [--process in-place|transfer] [--out <file.mhl>] [--force] [--json]`
-- Parameters: `<目录>` (required) Media directory (manifest scope); `--algo` Hash algorithm; default xxh64, md5 when xxhash is unavailable; `--process` in-place (default) or transfer; `--out` Standalone manifest output path; no history is built; `--force` Allow overwriting --out; `--json` JSON output
+- Parameters: `<目录>` (required) Media directory (manifest scope); `--algo` Hash algorithm; default xxh64, continuation inherits previous generation; `--process` in-place (default) or transfer; `--out` Standalone manifest output path; no history is built; `--force` Allow overwriting --out; `--json` JSON output
 - Output: `dir`, `manifest`, `chain`, `generation`, `algorithm`, `files`, `actions`, `skipped_symlinks`
 
 ### `jdit verify mhl parse` [read-only]

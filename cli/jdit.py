@@ -140,7 +140,7 @@ PARAM_DESCRIPTION_EN = {'JSON 输出': 'JSON output',
  '目录': 'Directory',
  '清单 JSON 输出': 'Manifest JSON output',
  '素材目录（清单范围）': 'Media directory (manifest scope)',
- '哈希算法，缺省 xxh64 无库时 md5': 'Hash algorithm; default xxh64, md5 when xxhash is unavailable',
+ '哈希算法，缺省 xxh64，续写沿用上一代': 'Hash algorithm; default xxh64, continuation inherits previous generation',
  'in-place（缺省）或 transfer': 'in-place (default) or transfer',
  '独立清单输出路径，不建历史': 'Standalone manifest output path; no history is built',
  'MHL 文件': 'MHL file',
@@ -251,7 +251,20 @@ MESSAGES = {'error_prefix': {'zh': '错误：', 'en': 'Error: '},
  'doctor_missing': {'zh': '有缺失项，见上方 ✗。', 'en': 'Missing items above (marked ✗).'},
  'doctor_error': {'zh': 'doctor 检查有缺失项', 'en': 'doctor found missing items'}}
 
-TEXT_EN_PATTERNS = [('有 (\\d+) 条未匹配、(\\d+) 组 ID 冲突，需人工确认',
+TEXT_EN_PATTERNS = [('有 (\\d+) 条未匹配、(\\d+) 组 ID 冲突、(\\d+) 行没读进来，需人工确认',
+  '\\1 unmatched item(s), \\2 ID conflict group(s) and \\3 row(s) not read in; human confirmation needed'),
+ ('有 (\\d+) 组 ID 冲突、(\\d+) 行没读进来，需人工确认',
+  '\\1 ID conflict group(s) and \\2 row(s) not read in; human confirmation needed'),
+ ('有 (\\d+) 行没读进来，需人工核对原文件',
+  '\\1 row(s) were not read in; check the source file by hand'),
+ ('没读进来的行清单（行号/原因，不静默丢弃）',
+  'Rows not read in (line/reason, never silently dropped)'),
+ ('第(\\d+)行', 'line \\1'),
+ ('Drylab 预留列（本工具不填、导出为空）：(\\d+) 列',
+  'Drylab reserved columns (not filled by this tool, exported empty): \\1 columns'),
+ ('解析出 0 条记录或有行没读进来，检查表头/列映射（见 warnings/dropped_rows）',
+  '0 records parsed or some rows were not read in; check header / column mapping (see warnings/dropped_rows)'),
+ ('有 (\\d+) 条未匹配、(\\d+) 组 ID 冲突，需人工确认',
   '\\1 unmatched item(s) and \\2 ID conflict group(s); human confirmation needed'),
  ('有 (\\d+) 组 ID 冲突，需人工确认', '\\1 ID conflict group(s); human confirmation needed'),
  ('有 (\\d+) 条未匹配，需人工确认后再导入（不擅自删除或改名）',
@@ -860,28 +873,28 @@ COMMANDS = [
      "description": "以 MCP server 方式启动（exec 现有 node engine/jdit-mcp-server.js，透传 stdio）", "description_en": 'Start as an MCP server (exec the existing node engine/jdit-mcp-server.js, stdio passed through)',
      "risk": "服务进程", "params": [], "output": ["MCP stdio 协议"]},
     {"name": "sheets merge", "usage": "jdit sheets merge --script <场记单> --camera <摄影单> --out <合并.csv> [--date YYYY-MM-DD] [--map-preset <名>] [--force] [--json]",
-     "description": "合并场记单与摄影场记单，返回匹配统计与未匹配清单；合并 CSV 末尾带 JD-ID 列（--date 为拍摄日，缺省空日期段）；有未匹配或 ID 冲突退出码 1", "description_en": 'Merge the script sheet and camera sheet; returns match statistics and the unmatched list. The merged CSV ends with a JD-ID column (--date is the shooting day; empty date segment if omitted). Exit code 1 if anything is unmatched or ID conflicts exist',
+     "description": "合并场记单与摄影场记单，返回匹配统计、未匹配清单与没读进来的行清单（dropped，行号/原因）；合并 CSV 末尾带 JD-ID 列（--date 为拍摄日，缺省空日期段）；有未匹配、ID 冲突或丢弃行退出码 1", "description_en": 'Merge the script sheet and camera sheet; returns match statistics, the unmatched list and rows that were not read in (dropped, line/reason). The merged CSV ends with a JD-ID column (--date is the shooting day; empty date segment if omitted). Exit code 1 if anything is unmatched, ID conflicts exist or rows were dropped',
      "risk": "写新文件",
      "params": [_p("--script", True, "场记单 CSV/XLSX"), _p("--camera", True, "摄影场记单 CSV/XLSX"),
                 _p("--out", True, "合并结果 CSV"), _p("--date", False, "拍摄日期 YYYY-MM-DD（JD-ID 身份的一部分）"),
                 _p("--force", False, "允许覆盖已有输出", "flag"),
                 _p("--json", False, "JSON 输出", "flag")],
-     "output": ["script", "camera", "merged", "stats", "unmatched", "conflicts", "out"]},
+     "output": ["script", "camera", "merged", "stats", "unmatched", "conflicts", "dropped", "skipped", "out"]},
     {"name": "sheets export silverstack",
      "usage": "jdit sheets export silverstack --script <场记单> --camera <摄影单> --out <导入.csv> [--date YYYY-MM-DD] [--map-preset <名>] [--force] [--json]",
-     "description": "合并后导出 Silverstack 可识别的元数据导入 CSV；摄影参数各自成列，不拼进 Comment", "description_en": 'Merge, then export a Silverstack metadata-import CSV; camera parameters stay in their own columns, never folded into Comment',
+     "description": "合并后导出 Silverstack 可识别的元数据导入 CSV（场/镜/条/Label 成绩/Comment/Notes 回填，摄影参数在合并 CSV 各自成列、Silverstack 侧靠素材原生元数据）", "description_en": 'Merge, then export a Silverstack metadata-import CSV (scene/shot/take/Label grade/Comment/Notes write-back; camera parameters stay in their own columns in the merged CSV and come from embedded media metadata on the Silverstack side)',
      "risk": "写新文件",
      "params": [_p("--script", True, "场记单 CSV/XLSX"), _p("--camera", True, "摄影场记单 CSV/XLSX"),
                 _p("--out", True, "输出 CSV"), _p("--date", False, "拍摄日期 YYYY-MM-DD"),
                 _p("--force", False, "允许覆盖已有输出", "flag"), _p("--json", False, "JSON 输出", "flag")],
-     "output": ["rows", "stats", "unmatched", "conflicts", "out"]},
+     "output": ["rows", "stats", "unmatched", "conflicts", "dropped", "skipped", "out"]},
     {"name": "material build", "usage": "jdit material build --csv <Silverstack.csv>... --out <检索表.xlsx> [--force] [--json]",
-     "description": "把 Silverstack 导出的 CSV（可多份）整理成素材检索表 XLSX；检索表不是 OK 选择，不筛 OK 条目", "description_en": 'Turn Silverstack-exported CSVs (one or more) into a material index XLSX; the index is not an OK selection and does not filter OK takes',
+     "description": "把 Silverstack 导出的 CSV（可多份）整理成素材检索表 XLSX；检索表不是 OK 选择，不筛 OK 条目；非素材行/拆不出卷号的行列 dropped 清单（行号/原因）并退出码 1，不静默丢弃", "description_en": 'Turn Silverstack-exported CSVs (one or more) into a material index XLSX; the index is not an OK selection and does not filter OK takes. Non-media rows and rows with no derivable reel are listed in dropped (line/reason) with exit code 1, never silently discarded',
      "risk": "写新文件",
      "params": [_p("--csv", True, "Silverstack CSV，可重复或跟多个文件", "string[]"),
                 _p("--out", True, "输出 XLSX"), _p("--force", False, "允许覆盖已有输出", "flag"),
                 _p("--json", False, "JSON 输出", "flag")],
-     "output": ["files", "clips", "groups", "conflicts", "out"]},
+     "output": ["files", "clips", "groups", "conflicts", "dropped", "out"]},
     {"name": "verify compare", "usage": "jdit verify compare --source <源目录> --target <目标目录> [--mode hash|size] [--json]",
      "description": "校验两个文件夹一致性（小文件拷贝核对；素材校验由 Silverstack 完成）。不通过退出码 1", "description_en": "Verify two folders match (small-file copy check; media verification is Silverstack's job). Exit code 1 on mismatch",
      "risk": "只读",
@@ -919,13 +932,13 @@ COMMANDS = [
      "risk": "只读", "params": [_p("--json", False, "JSON 输出", "flag")],
      "output": ["batches[{id,applied_at,count,undone,plan}]", "undo_log"]},
     {"name": "sheets inspect", "usage": "jdit sheets inspect <文件> [--type script|camera] [--map-preset <名>] [--json]",
-     "description": "探查场记/摄影单：格式、行数、表头行、识别/未识别列、解析条数；解析 0 条退出码 1 并给警告清单", "description_en": 'Inspect a script/camera sheet: format, row count, header row, recognized/unrecognized columns, parsed record count; exit code 1 with warnings if 0 records parse',
+     "description": "探查场记/摄影单：格式、行数、表头行、识别/未识别列（与解析共用别名单一事实源，全部字段可手动映射）、解析条数与没读进来的行清单；解析 0 条或有丢弃行退出码 1 并给警告清单", "description_en": 'Inspect a script/camera sheet: format, row count, header row, recognized/unrecognized columns (same alias single source of truth as parsing; every field can be mapped manually), parsed record count and rows not read in; exit code 1 with warnings if 0 records parse or rows were dropped',
      "risk": "只读",
      "params": [_p("<文件>", True, "场记单或摄影单 CSV/XLSX"), _p("--type", False, "script 或 camera，缺省自动判断"),
                 _p("--map-preset", False, "按列映射预设校验"), _p("--json", False, "JSON 输出", "flag")],
-     "output": ["file", "format", "kind", "rows", "header_row", "header", "recognized", "unrecognized", "records", "parse_counts", "warnings"]},
+     "output": ["file", "format", "kind", "rows", "header_row", "header", "recognized", "unrecognized", "records", "parse_counts", "dropped_rows", "skipped_rows", "warnings"]},
     {"name": "sheets map save", "usage": "jdit sheets map save --name <名> [--script-map scene=0,shot=1,...] [--camera-map filename=0,...] [--force] [--json]",
-     "description": "保存手动列映射预设到状态目录 presets（字段 scene/shot/take/reel/clip/filename 等，值为列下标）", "description_en": 'Save a manual column-mapping preset under the state dir presets/ (fields scene/shot/take/reel/clip/filename etc., values are column indexes)',
+     "description": "保存手动列映射预设到状态目录 presets（全部解析字段都可指定：场记 scene/shot/take/filename/reel/clip/cameraLabel/comment/notes/label/tags/atmosphere/shotSize/manufacture，摄影另含 cameraStart/actionStart/actionEnd/lensType/zoom/focus/filters/externalND/lut/cameraName/colorTemperature/shutterAngle/iso/tStop/fps/recordingFormat/aspectRatio/movement/description/shotNotes；值为列下标）", "description_en": 'Save a manual column-mapping preset under the state dir presets/ (every parser field can be assigned: script scene/shot/take/filename/reel/clip/cameraLabel/comment/notes/label/tags/atmosphere/shotSize/manufacture, camera also cameraStart/actionStart/actionEnd/lensType/zoom/focus/filters/externalND/lut/cameraName/colorTemperature/shutterAngle/iso/tStop/fps/recordingFormat/aspectRatio/movement/description/shotNotes; values are column indexes)',
      "risk": "写新文件（状态目录）",
      "params": [_p("--name", True, "预设名"), _p("--script-map", False, "场记单列映射 字段=列下标 逗号分隔"),
                 _p("--camera-map", False, "摄影单列映射"), _p("--force", False, "允许覆盖同名预设", "flag"),
@@ -953,27 +966,27 @@ COMMANDS = [
      "output": ["rows", "groups", "checkedGroups", "thresholds", "skippedFields", "anomalies", "out"]},
     {"name": "sheets export ok-list",
      "usage": "jdit sheets export ok-list (--csv <Silverstack.csv>... | --merged <合并.csv>) --out <OK清单.csv> [--force] [--json]",
-     "description": "导出 OK 清单（成绩 token 含 OK/KP/KEEP 即进，KEEP/OK、NG/OK 等组合也进，复用 Workbench exportOkList 口径）；无符合条目明确报错退出 3", "description_en": 'Export the OK list (a take is included if its grade token contains OK/KP/KEEP, combinations like KEEP/OK and NG/OK included; same rule as Workbench exportOkList); explicit error exit 3 if nothing qualifies',
+     "description": "导出 OK 清单（成绩 token 含 OK/KP/KEEP 即进，KEEP/OK、NG/OK 等组合也进，复用 Workbench exportOkList 口径；表头中英同格对照、列数列序不变）；--csv 读入有丢弃行列 dropped 清单并退出码 1；无符合条目明确报错退出 3", "description_en": 'Export the OK list (a take is included if its grade token contains OK/KP/KEEP, combinations like KEEP/OK and NG/OK included; same rule as Workbench exportOkList; bilingual headers in the same cell, column count/order unchanged). With --csv, dropped source rows are listed in dropped with exit code 1; explicit error exit 3 if nothing qualifies',
      "risk": "写新文件",
      "params": [_p("--csv", False, "Silverstack CSV，可多份", "string[]"), _p("--merged", False, "或合并 CSV"),
                 _p("--out", True, "输出 CSV"), _p("--force", False, "允许覆盖", "flag"),
                 _p("--json", False, "JSON 输出", "flag")],
-     "output": ["rows", "source_rows", "out"]},
+     "output": ["rows", "source_rows", "conflicts", "dropped", "out"]},
     {"name": "sheets export drylab",
      "usage": "jdit sheets export drylab --merged <合并.csv> --out <Drylab.csv> [--no-script] [--no-camera] [--force] [--json]",
-     "description": "导出 Drylab Set Report CSV（复用 Workbench exportDrylabCSV）", "description_en": 'Export a Drylab Set Report CSV (reuses Workbench exportDrylabCSV)',
+     "description": "导出 Drylab Set Report CSV（复用 Workbench exportDrylabCSV）；pan/tilt/经纬度/人员等预留列本工具不填，结果 reserved_columns 明列", "description_en": 'Export a Drylab Set Report CSV (reuses Workbench exportDrylabCSV); reserved columns such as pan/tilt/lat-long/crew are not filled by this tool and are listed in reserved_columns',
      "risk": "写新文件",
      "params": [_p("--merged", True, "合并 CSV"), _p("--out", True, "输出 CSV"),
                 _p("--no-script", False, "不含场记 tags", "flag"), _p("--no-camera", False, "不含摄影备注", "flag"),
                 _p("--force", False, "允许覆盖", "flag"), _p("--json", False, "JSON 输出", "flag")],
-     "output": ["rows", "out"]},
+     "output": ["rows", "reserved_columns", "out"]},
     {"name": "material append", "usage": "jdit material append --day YYYY-MM-DD --csv <Silverstack.csv>... [--out <累积检索表.xlsx>] [--force] [--json]",
-     "description": "当日 Silverstack CSV 累积进状态库（按 JD-ID 去重：同 ID 内容变了更新、没变算重复，TC/场/镜/条冲突进清单退出码 1）；--out 同时导出累积检索表", "description_en": "Accumulate a day's Silverstack CSVs into the state store (deduplicated by JD-ID: changed content updates, unchanged counts as duplicate; TC/scene/shot/take conflicts go to a list with exit code 1); --out also exports the accumulated index",
+     "description": "当日 Silverstack CSV 累积进状态库（按 JD-ID 去重：同 ID 内容变了更新、没变算重复，TC/场/镜/条冲突进清单退出码 1；非素材行/拆不出卷号的行列 dropped 清单并退出码 1，不静默丢弃）；--out 同时导出累积检索表", "description_en": "Accumulate a day's Silverstack CSVs into the state store (deduplicated by JD-ID: changed content updates, unchanged counts as duplicate; TC/scene/shot/take conflicts go to a list with exit code 1; non-media rows and rows with no derivable reel are listed in dropped with exit code 1, never silently discarded); --out also exports the accumulated index",
      "risk": "写新文件（状态库）",
      "params": [_p("--day", True, "拍摄日期 YYYY-MM-DD"), _p("--csv", True, "Silverstack CSV，可多份", "string[]"),
                 _p("--out", False, "同时导出累积检索表 XLSX"), _p("--force", False, "允许覆盖 --out", "flag"),
                 _p("--json", False, "JSON 输出", "flag")],
-     "output": ["day", "added", "duplicates", "updated", "conflicts", "total", "state", "export"]},
+     "output": ["day", "added", "duplicates", "updated", "conflicts", "dropped", "total", "state", "export"]},
     {"name": "material search", "usage": "jdit material search [关键词] [--scene <场>] [--reel <卷>] [--camera <机位>] [--day YYYY-MM-DD] [--json]",
      "description": "在累积状态库查素材（关键词匹配文件名/场/镜/条/备注/JD-ID 等，结果带 jd_id）", "description_en": 'Search accumulated material in the state store (keyword matches filename/scene/shot/take/notes/JD-ID etc.; results carry jd_id)',
      "risk": "只读",
@@ -1000,9 +1013,9 @@ COMMANDS = [
                 _p("--force", False, "允许覆盖", "flag"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["dir", "files", "items[{path,size,sha256}]", "out"]},
     {"name": "verify mhl create", "usage": "jdit verify mhl create <目录> [--algo xxh64|xxh3|xxh128|md5|sha1|c4] [--process in-place|transfer] [--out <文件.mhl>] [--force] [--json]",
-     "description": "生成 ASC MHL v2.0 清单：缺省在目录下建/追加 ascmhl 历史（NNNN_文件夹_日期_时间Z.mhl + ascmhl_chain.xml），--out 生成独立清单；默认算法 xxh64（无 xxhash 库时 md5），忽略 .DS_Store 与 ascmhl 目录，符号链接跳过并报告", "description_en": 'Create an ASC MHL v2.0 manifest: by default builds/appends ascmhl history in the directory (NNNN_folder_date_timeZ.mhl + ascmhl_chain.xml); --out writes a standalone manifest. Default algorithm xxh64 (md5 when xxhash is unavailable); ignores .DS_Store and ascmhl directories; symlinks are skipped and reported',
+     "description": "生成 ASC MHL v2.0 清单：缺省在目录下建/追加 ascmhl 历史（NNNN_文件夹_日期_时间Z.mhl + ascmhl_chain.xml），--out 生成独立清单；默认算法 xxh64，续写沿用上一代算法（如 tuu 的 xxh3），无 xxhash 库时纯 Python 兜底不降级；忽略 .DS_Store、._* 与 ascmhl/.Spotlight-V100/.fseventsd/.Trashes 目录，符号链接跳过并报告", "description_en": 'Create an ASC MHL v2.0 manifest: by default builds/appends ascmhl history in the directory (NNNN_folder_date_timeZ.mhl + ascmhl_chain.xml); --out writes a standalone manifest. Default algorithm xxh64; continuation inherits the previous generation algorithm (e.g. tuu xxh3), with a pure-Python fallback instead of downgrading when xxhash is unavailable; ignores .DS_Store, ._* and ascmhl/.Spotlight-V100/.fseventsd/.Trashes directories; symlinks are skipped and reported',
      "risk": "写新文件",
-     "params": [_p("<目录>", True, "素材目录（清单范围）"), _p("--algo", False, "哈希算法，缺省 xxh64 无库时 md5"),
+     "params": [_p("<目录>", True, "素材目录（清单范围）"), _p("--algo", False, "哈希算法，缺省 xxh64，续写沿用上一代"),
                 _p("--process", False, "in-place（缺省）或 transfer"), _p("--out", False, "独立清单输出路径，不建历史"),
                 _p("--force", False, "允许覆盖 --out", "flag"), _p("--json", False, "JSON 输出", "flag")],
      "output": ["dir", "manifest", "chain", "generation", "algorithm", "files", "actions", "skipped_symlinks"]},
@@ -1470,6 +1483,29 @@ def cmd_mcp_serve(extra_args):
 # ---------------- engine 命令 ----------------
 # engine commands
 
+def dropped_human(dropped):
+    # 没读进来的行清单：行号+原因+来源，不静默丢弃
+    # Rows not read in: line + reason + source, never silently dropped.
+    if not dropped:
+        return ""
+    return "\n没读进来的行清单（行号/原因，不静默丢弃）：\n" + "\n".join(
+        "  %s 第%d行 %s %s" % (d.get("source", ""), d.get("line", 0),
+                                d.get("reason", ""), d.get("detail", ""))
+        for d in dropped)
+
+
+def problems_error(unmatched, conflicts, dropped):
+    # 异常汇总文案：未匹配/ID 冲突/丢弃行任一存在即退出码 1
+    # Problem summary: exit code 1 when unmatched, ID conflicts or dropped
+    # rows exist.
+    if unmatched or conflicts:
+        return ("有 %d 条未匹配、%d 组 ID 冲突、%d 行没读进来，需人工确认"
+                % (len(unmatched), len(conflicts), len(dropped)))
+    if dropped:
+        return "有 %d 行没读进来，需人工核对原文件" % len(dropped)
+    return None
+
+
 def cmd_sheets_merge(args, json_mode):
     opts, flags, pos = parse_opts(args, {"--script", "--camera", "--out", "--map-preset", "--date"}, {"--force"})
     if pos:
@@ -1484,8 +1520,10 @@ def cmd_sheets_merge(args, json_mode):
     r = call_bridge("merge", {"script": script, "camera": camera, "out": out, "date": date,
                               "colMaps": col_maps_from_opts(opts)})
     conflicts = r.get("conflicts") or []
+    dropped = r.get("dropped") or []
     result = {"script": r["script"], "camera": r["camera"], "merged": r["merged"],
-              "stats": r["stats"], "unmatched": r["unmatched"], "conflicts": conflicts, "out": out}
+              "stats": r["stats"], "unmatched": r["unmatched"], "conflicts": conflicts,
+              "dropped": dropped, "skipped": r.get("skipped") or [], "out": out}
     unmatched = r["unmatched"]
     human = "场记 %d 条，摄影 %d 条，合并 %d 条，未匹配 %d 条。\n输出：%s" % (
         r["script"], r["camera"], r["merged"], len(unmatched), out)
@@ -1497,9 +1535,10 @@ def cmd_sheets_merge(args, json_mode):
     if conflicts:
         human += "\nID冲突清单（同 ID 但 TC/场/镜/条不一致，不静默合并）：\n" + "\n".join(
             "  " + c["desc"] for c in conflicts)
-    problems = len(unmatched) + len(conflicts)
+    human += dropped_human(dropped)
+    problems = len(unmatched) + len(conflicts) + len(dropped)
     return emit("sheets merge", 1 if problems else 0, json_mode, result=result,
-                error="有 %d 条未匹配、%d 组 ID 冲突，需人工确认" % (len(unmatched), len(conflicts)) if problems else None,
+                error=problems_error(unmatched, conflicts, dropped),
                 human=human)
 
 
@@ -1516,8 +1555,10 @@ def cmd_sheets_export_silverstack(args, json_mode):
                                     "colMaps": col_maps_from_opts(opts)})
     unmatched = r.get("unmatched") or []
     conflicts = r.get("conflicts") or []
+    dropped = r.get("dropped") or []
     result = {"rows": r["rows"], "stats": r["stats"], "unmatched": unmatched,
-              "conflicts": conflicts, "out": out}
+              "conflicts": conflicts, "dropped": dropped,
+              "skipped": r.get("skipped") or [], "out": out}
     human = "Silverstack 导入 CSV 已导出 %d 行：%s" % (r["rows"], out)
     if unmatched:
         human += "\n有 %d 条未匹配，需人工确认后再导入（不擅自删除或改名）：" % len(unmatched)
@@ -1526,9 +1567,10 @@ def cmd_sheets_export_silverstack(args, json_mode):
     if conflicts:
         human += "\nID冲突清单（同 ID 但 TC/场/镜/条不一致）：" + "".join(
             "\n  " + c["desc"] for c in conflicts)
-    problems = len(unmatched) + len(conflicts)
+    human += dropped_human(dropped)
+    problems = len(unmatched) + len(conflicts) + len(dropped)
     return emit("sheets export silverstack", 1 if problems else 0, json_mode, result=result,
-                error="有 %d 条未匹配、%d 组 ID 冲突，需人工确认" % (len(unmatched), len(conflicts)) if problems else None,
+                error=problems_error(unmatched, conflicts, dropped),
                 human=human)
 
 
@@ -1541,15 +1583,17 @@ def cmd_material_build(args, json_mode):
     out = prepare_out(opts["--out"], "--force" in flags)
     r = call_bridge("material", {"csv": csvs, "out": out})
     conflicts = r.get("conflicts") or []
+    dropped = r.get("dropped") or []
     result = {"files": r["files"], "clips": r["clips"], "groups": r["groups"],
-              "conflicts": conflicts, "out": out}
+              "conflicts": conflicts, "dropped": dropped, "out": out}
     human = "素材检索表已生成：%d 份 CSV，%d 条素材，%d 组。\n输出：%s" % (
         r["files"], r["clips"], r["groups"], out)
     if conflicts:
         human += "\nID冲突清单（同 ID 但 TC/场/镜/条不一致）：" + "".join(
             "\n  " + c["desc"] for c in conflicts)
-    return emit("material build", 1 if conflicts else 0, json_mode, result=result,
-                error="有 %d 组 ID 冲突，需人工确认" % len(conflicts) if conflicts else None,
+    human += dropped_human(dropped)
+    return emit("material build", 1 if (conflicts or dropped) else 0, json_mode, result=result,
+                error=problems_error([], conflicts, dropped),
                 human=human)
 
 
@@ -1582,9 +1626,21 @@ def cmd_verify_compare(args, json_mode):
 
 # ---------------- sheets inspect / map / check / export ----------------
 
-MAP_FIELDS = {"scene", "shot", "take", "reel", "clip", "filename",
-              "cameraLabel", "comment", "notes", "label", "tags",
-              "cameraName", "lens", "iso", "tStop", "fps"}
+# 全部解析字段都可手动映射，与 Workbench JDIT_COLMAP_FIELDS 同口径；
+# 旧预设字段 lens 归一到 lensType。
+# Every parser field can be mapped manually, same scope as Workbench
+# JDIT_COLMAP_FIELDS; legacy preset field "lens" normalizes to lensType.
+SCRIPT_MAP_FIELDS = {"scene", "shot", "take", "filename", "reel", "clip",
+                     "cameraLabel", "comment", "notes", "label", "tags",
+                     "atmosphere", "shotSize", "manufacture"}
+CAMERA_MAP_FIELDS = {"filename", "scene", "shot", "take", "clip", "reel",
+                     "cameraStart", "actionStart", "actionEnd", "lensType",
+                     "zoom", "focus", "filters", "externalND", "lut",
+                     "cameraName", "cameraLabel", "colorTemperature",
+                     "shutterAngle", "iso", "tStop", "fps",
+                     "recordingFormat", "aspectRatio", "movement", "notes",
+                     "description", "label", "shotNotes"}
+MAP_FIELDS = SCRIPT_MAP_FIELDS | CAMERA_MAP_FIELDS | {"lens"}
 
 
 def presets_dir():
@@ -1609,7 +1665,7 @@ def load_map_preset(name):
     return doc.get("preset", doc), p
 
 
-def parse_map_spec(spec, label):
+def parse_map_spec(spec, label, kind=None):
     out = {}
     if not spec:
         return out
@@ -1621,8 +1677,13 @@ def parse_map_spec(spec, label):
             raise CliError("%s 格式应为 字段=列下标，如 scene=0,shot=1：%s" % (label, part), 2)
         k, v = part.split("=", 1)
         k = k.strip()
-        if k not in MAP_FIELDS:
-            raise CliError("%s 未知字段：%s（可用：%s）" % (label, k, ", ".join(sorted(MAP_FIELDS))), 2)
+        allowed = (SCRIPT_MAP_FIELDS if kind == "script"
+                   else CAMERA_MAP_FIELDS | {"lens"} if kind == "camera"
+                   else MAP_FIELDS)
+        if k not in allowed:
+            raise CliError("%s 未知字段：%s（可用：%s）" % (label, k, ", ".join(sorted(allowed))), 2)
+        if k == "lens":
+            k = "lensType"
         try:
             idx = int(v.strip())
         except ValueError:
@@ -1663,9 +1724,11 @@ def cmd_sheets_inspect(args, json_mode):
         human += "\n未识别列：%s" % ", ".join("%s[%d]" % (u["header"], u["index"]) for u in r["unrecognized"])
     if r["warnings"]:
         human += "\n警告：%s" % "；".join(r["warnings"])
-    bad = r["records"] == 0
+    dropped = r.get("dropped_rows") or []
+    human += dropped_human([dict(d, source=r["kind"]) for d in dropped])
+    bad = r["records"] == 0 or bool(dropped)
     return emit("sheets inspect", 1 if bad else 0, json_mode, result=result,
-                error="解析出 0 条记录，检查表头/列映射（见 warnings）" if bad else None, human=human)
+                error="解析出 0 条记录或有行没读进来，检查表头/列映射（见 warnings/dropped_rows）" if bad else None, human=human)
 
 
 def cmd_sheets_map_save(args, json_mode):
@@ -1673,8 +1736,8 @@ def cmd_sheets_map_save(args, json_mode):
     if pos:
         raise CliError("多余参数：%s" % " ".join(pos), 2)
     require_opts(opts, ["--name"])
-    script_map = parse_map_spec(opts.get("--script-map"), "--script-map")
-    camera_map = parse_map_spec(opts.get("--camera-map"), "--camera-map")
+    script_map = parse_map_spec(opts.get("--script-map"), "--script-map", "script")
+    camera_map = parse_map_spec(opts.get("--camera-map"), "--camera-map", "camera")
     if not script_map and not camera_map:
         raise CliError("至少给 --script-map 或 --camera-map 之一", 2)
     p = prepare_out(preset_path(opts["--name"]), "--force" in flags)
@@ -1831,13 +1894,16 @@ def cmd_sheets_export_ok_list(args, json_mode):
         merged = require_file(opts["--merged"], "合并 CSV")
         r = call_bridge("ok-list-merged", {"merged": merged, "out": out})
     conflicts = r.get("conflicts") or []
-    result = {"rows": r["rows"], "source_rows": r["source_rows"], "conflicts": conflicts, "out": out}
+    dropped = r.get("dropped") or []
+    result = {"rows": r["rows"], "source_rows": r["source_rows"], "conflicts": conflicts,
+              "dropped": dropped, "out": out}
     human = "OK 清单已导出 %d 条（源 %d 条）：%s" % (r["rows"], r["source_rows"], out)
     if conflicts:
         human += "\nID冲突清单（同 ID 但 TC/场/镜/条不一致）：" + "".join(
             "\n  " + c["desc"] for c in conflicts)
-    return emit("sheets export ok-list", 1 if conflicts else 0, json_mode, result=result,
-                error="有 %d 组 ID 冲突，需人工确认" % len(conflicts) if conflicts else None,
+    human += dropped_human(dropped)
+    return emit("sheets export ok-list", 1 if (conflicts or dropped) else 0, json_mode, result=result,
+                error=problems_error([], conflicts, dropped),
                 human=human)
 
 
@@ -1851,8 +1917,11 @@ def cmd_sheets_export_drylab(args, json_mode):
     r = call_bridge("drylab", {"merged": merged, "out": out,
                                "includeScript": "--no-script" not in flags,
                                "includeCamera": "--no-camera" not in flags})
-    return emit("sheets export drylab", 0, json_mode, result={"rows": r["rows"], "out": out},
-                human="Drylab CSV 已导出 %d 行：%s" % (r["rows"], out))
+    reserved = r.get("reserved_columns") or []
+    return emit("sheets export drylab", 0, json_mode,
+                result={"rows": r["rows"], "reserved_columns": reserved, "out": out},
+                human="Drylab CSV 已导出 %d 行：%s\nDrylab 预留列（本工具不填、导出为空）：%d 列 %s"
+                      % (r["rows"], out, len(reserved), ", ".join(reserved)))
 
 
 # ---------------- material 状态库 ----------------
@@ -1967,8 +2036,9 @@ def cmd_material_append(args, json_mode):
     if out:
         er = call_bridge("material-export-rows", {"rows": data["rows"], "out": out})
         export = {"clips": er["clips"], "groups": er["groups"], "out": out}
+    dropped = r.get("dropped") or []
     result = {"day": day, "added": added, "duplicates": duplicates, "updated": updated,
-              "conflicts": conflicts, "total": len(data["rows"]),
+              "conflicts": conflicts, "dropped": dropped, "total": len(data["rows"]),
               "state": state_path, "export": export}
     human = "%s 累积完成：新增 %d 条，更新 %d 条，重复跳过 %d 条，状态库共 %d 条。\n状态库：%s" % (
         day, added, updated, duplicates, len(data["rows"]), state_path)
@@ -1977,8 +2047,9 @@ def cmd_material_append(args, json_mode):
             "\n  " + c["desc"] for c in conflicts)
     if export:
         human += "\n累积检索表已导出：%s（%d 条 / %d 组）" % (out, export["clips"], export["groups"])
-    return emit("material append", 1 if conflicts else 0, json_mode, result=result,
-                error="有 %d 组 ID 冲突，需人工确认" % len(conflicts) if conflicts else None,
+    human += dropped_human(dropped)
+    return emit("material append", 1 if (conflicts or dropped) else 0, json_mode, result=result,
+                error=problems_error([], conflicts, dropped),
                 human=human)
 
 
@@ -2133,7 +2204,11 @@ def cmd_verify_hash(args, json_mode):
 MHL_NS = "urn:ASC:MHL:v2.0"
 MHL_CHAIN_NS = "urn:ASC:MHL:DIRECTORY:v2.0"
 MHL_ALGOS = ("c4", "md5", "sha1", "xxh128", "xxh3", "xxh64")
-MHL_IGNORE_PATTERNS = [".DS_Store", "ascmhl/"]
+MHL_IGNORE_PATTERNS = [".DS_Store", "._*", ".Spotlight-V100", ".fseventsd",
+                       ".Trashes", "ascmhl/"]
+# 收集时整目录跳过的系统目录（与 tuu 等工具的 ignore 口径一致）
+# System directories skipped whole during collection (same ignore basis as tuu etc.)
+MHL_IGNORE_DIRS = {"ascmhl", ".Spotlight-V100", ".fseventsd", ".Trashes"}
 _B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
@@ -2153,10 +2228,272 @@ def _xxhash_module():
     except ImportError:
         return None
 
+# 纯 Python xxHash 兜底（XXH64 / XXH3-64 / XXH3-128，seed 0、默认 secret）：本机没装
+# xxhash 库时也能验别人（tuu/Silverstack 等）默认写的 xxh3 清单，不再降级 md5；
+# 有库时仍走原生库（快得多，纯 Python 约 4MB/s 只作兜底）。按 xxHash 规格
+# doc/xxhash_spec.md v0.2.0 实现，已用 tuu 官方示例三文件哈希核对一致。
+# Pure-Python xxHash fallback (XXH64 / XXH3-64 / XXH3-128, seed 0, default secret): without
+# the xxhash library, xxh3 manifests written by other tools (tuu/Silverstack etc.) still
+# verify instead of downgrading to md5; the native library stays preferred when present
+# (far faster; pure Python runs ~4MB/s and is only a fallback). Implemented from the
+# xxHash specification doc/xxhash_spec.md v0.2.0, checked against tuu's example hashes.
+# Implemented from the xxHash specification (doc/xxhash_spec.md v0.2.0).
+_MASK = (1 << 64) - 1
+_P32_1, _P32_2, _P32_3 = 0x9E3779B1, 0x85EBCA77, 0xC2B2AE3D
+_P64_1 = 0x9E3779B185EBCA87
+_P64_2 = 0xC2B2AE3D27D4EB4F
+_P64_3 = 0x165667B19E3779F9
+_P64_4 = 0x85EBCA77C2B2AE63
+_P64_5 = 0x27D4EB2F165667C5
+_PMX1 = 0x165667919E3779F9
+_PMX2 = 0x9FB21C651E98DF25
+_SECRET = bytes([
+    0xb8,0xfe,0x6c,0x39,0x23,0xa4,0x4b,0xbe,0x7c,0x01,0x81,0x2c,0xf7,0x21,0xad,0x1c,
+    0xde,0xd4,0x6d,0xe9,0x83,0x90,0x97,0xdb,0x72,0x40,0xa4,0xa4,0xb7,0xb3,0x67,0x1f,
+    0xcb,0x79,0xe6,0x4e,0xcc,0xc0,0xe5,0x78,0x82,0x5a,0xd0,0x7d,0xcc,0xff,0x72,0x21,
+    0xb8,0x08,0x46,0x74,0xf7,0x43,0x24,0x8e,0xe0,0x35,0x90,0xe6,0x81,0x3a,0x26,0x4c,
+    0x3c,0x28,0x52,0xbb,0x91,0xc3,0x00,0xcb,0x88,0xd0,0x65,0x8b,0x1b,0x53,0x2e,0xa3,
+    0x71,0x64,0x48,0x97,0xa2,0x0d,0xf9,0x4e,0x38,0x19,0xef,0x46,0xa9,0xde,0xac,0xd8,
+    0xa8,0xfa,0x76,0x3f,0xe3,0x9c,0x34,0x3f,0xf9,0xdc,0xbb,0xc7,0xc7,0x0b,0x4f,0x1d,
+    0x8a,0x51,0xe0,0x4b,0xcd,0xb4,0x59,0x31,0xc8,0x9f,0x7e,0xc9,0xd9,0x78,0x73,0x64,
+    0xea,0xc5,0xac,0x83,0x34,0xd3,0xeb,0xc3,0xc5,0x81,0xa0,0xff,0xfa,0x13,0x63,0xeb,
+    0x17,0x0d,0xdd,0x51,0xb7,0xf0,0xda,0x49,0xd3,0x16,0x55,0x26,0x29,0xd4,0x68,0x9e,
+    0x2b,0x16,0xbe,0x58,0x7d,0x47,0xa1,0xfc,0x8f,0xf8,0xb8,0xd1,0x7a,0xd0,0x31,0xce,
+    0x45,0xcb,0x3a,0x8f,0x95,0x16,0x04,0x28,0xaf,0xd7,0xfb,0xca,0xbb,0x4b,0x40,0x7e,
+])
+
+def _u64(b, o=0):
+    return int.from_bytes(b[o:o+8], "little")
+def _u32(b, o=0):
+    return int.from_bytes(b[o:o+4], "little")
+def _rot(x, r):
+    return ((x << r) | (x >> (64 - r))) & _MASK
+def _avalanche(x):
+    x ^= x >> 37; x = x * _PMX1 & _MASK; x ^= x >> 32
+    return x
+def _avalanche64(x):
+    x ^= x >> 33; x = x * _P64_2 & _MASK
+    x ^= x >> 29; x = x * _P64_3 & _MASK
+    x ^= x >> 32
+    return x
+def _bswap32(x):
+    return int.from_bytes(x.to_bytes(4, "little"), "big")
+def _bswap64(x):
+    return int.from_bytes(x.to_bytes(8, "little"), "big")
+
+class _Xxh64:
+    def __init__(self):
+        self.acc = [(_P64_1 + _P64_2) & _MASK, _P64_2, 0, (-_P64_1) & _MASK]
+        self.buf = b""; self.total = 0
+    def update(self, data):
+        self.total += len(data)
+        data = self.buf + data
+        n = len(data) // 32 * 32
+        for o in range(0, n, 32):
+            for i in range(4):
+                a = (self.acc[i] + _u64(data, o + i * 8) * _P64_2) & _MASK
+                self.acc[i] = _rot(a, 31) * _P64_1 & _MASK
+        self.buf = data[n:]
+    def _merge(self, acc, val):
+        val = _rot(val * _P64_2 & _MASK, 31) * _P64_1 & _MASK
+        acc ^= val
+        return (acc * _P64_1 + _P64_4) & _MASK
+    def hexdigest(self):
+        if self.total >= 32:
+            acc = (_rot(self.acc[0], 1) + _rot(self.acc[1], 7) +
+                   _rot(self.acc[2], 12) + _rot(self.acc[3], 18)) & _MASK
+            for a in self.acc:
+                acc = self._merge(acc, a)
+        else:
+            acc = _P64_5
+        acc = (acc + self.total) & _MASK
+        rest = self.buf; o = 0
+        while len(rest) - o >= 8:
+            k = _rot(_u64(rest, o) * _P64_2 & _MASK, 31) * _P64_1 & _MASK
+            acc ^= k
+            acc = (_rot(acc, 27) * _P64_1 + _P64_4) & _MASK
+            o += 8
+        if len(rest) - o >= 4:
+            acc ^= _u32(rest, o) * _P64_1 & _MASK
+            acc = (_rot(acc, 23) * _P64_2 + _P64_3) & _MASK
+            o += 4
+        while o < len(rest):
+            acc ^= rest[o] * _P64_5 & _MASK
+            acc = _rot(acc, 11) * _P64_1 & _MASK
+            o += 1
+        return "%016x" % _avalanche64(acc)
+
+def _mix16(data, off, secret_off):
+    m = (_u64(data, off) ^ _u64(_SECRET, secret_off)) * \
+        (_u64(data, off + 8) ^ _u64(_SECRET, secret_off + 8))
+    return (m & _MASK) ^ (m >> 64)
+
+def _xxh3_small_medium(data, bits):
+    n = len(data); s = _SECRET
+    if n == 0:
+        if bits == 64:
+            return _avalanche64(_u64(s, 56) ^ _u64(s, 64))
+        return (_avalanche64(_u64(s, 64) ^ _u64(s, 72)),
+                _avalanche64(_u64(s, 80) ^ _u64(s, 88)))
+    if n <= 3:
+        combined = data[-1] | (n << 8) | (data[0] << 16) | (data[n >> 1] << 24)
+        low = ((_u32(s, 0) ^ _u32(s, 4)) & _MASK) ^ combined
+        if bits == 64:
+            return _avalanche64(low)
+        c = _bswap32(combined)
+        high = ((_u32(s, 8) ^ _u32(s, 12)) & _MASK) ^ (((c << 13) | (c >> 19)) & 0xFFFFFFFF)
+        return (_avalanche64(low), _avalanche64(high & _MASK))
+    if n <= 8:
+        first, last = _u32(data, 0), _u32(data, n - 4)
+        if bits == 64:
+            combined = last | (first << 32)
+            v = ((_u64(s, 8) ^ _u64(s, 16)) & _MASK) ^ combined
+            v ^= _rot(v, 49) ^ _rot(v, 24)
+            v = v * _PMX2 & _MASK
+            v ^= (v >> 35) + n
+            v = v * _PMX2 & _MASK
+            v ^= v >> 28
+            return v & _MASK
+        combined = first | (last << 32)
+        v = ((_u64(s, 16) ^ _u64(s, 24)) & _MASK) ^ combined
+        m = v * ((_P64_1 + (n << 2)) & _MASK)
+        low, high = m & _MASK, m >> 64
+        high = (high + ((low << 1) & _MASK)) & _MASK
+        low ^= high >> 3
+        low ^= low >> 35
+        low = low * _PMX2 & _MASK
+        low ^= low >> 28
+        return (low & _MASK, _avalanche(high))
+    if n <= 16:
+        first, last = _u64(data, 0), _u64(data, n - 8)
+        if bits == 64:
+            low = ((_u64(s, 24) ^ _u64(s, 32)) & _MASK) ^ first
+            high = ((_u64(s, 40) ^ _u64(s, 48)) & _MASK) ^ last
+            m = low * high
+            v = (n + _bswap64(low) + high + ((m & _MASK) ^ (m >> 64))) & _MASK
+            return _avalanche(v)
+        val1 = ((_u64(s, 32) ^ _u64(s, 40)) & _MASK) ^ first ^ last
+        val2 = ((_u64(s, 48) ^ _u64(s, 56)) & _MASK) ^ last
+        m = val1 * _P64_1
+        low = (m & _MASK) + ((n - 1) << 54)
+        high = (m >> 64) + ((val2 >> 32) << 32) + (val2 & 0xFFFFFFFF) * _P32_2
+        low &= _MASK; high &= _MASK
+        low ^= _bswap64(high)
+        m2 = low * _P64_2
+        low = m2 & _MASK
+        high = ((m2 >> 64) + high * _P64_2) & _MASK
+        return (_avalanche(low), _avalanche(high))
+    # 17..240
+    if bits == 64:
+        acc = n * _P64_1 & _MASK
+        if n <= 128:
+            rounds = ((n - 1) >> 5) + 1
+            for i in range(rounds - 1, -1, -1):
+                acc = (acc + _mix16(data, i * 16, i * 32)) & _MASK
+                acc = (acc + _mix16(data, n - i * 16 - 16, i * 32 + 16)) & _MASK
+        else:
+            chunks = n >> 4
+            for i in range(8):
+                acc = (acc + _mix16(data, i * 16, i * 16)) & _MASK
+            acc = _avalanche(acc)
+            for i in range(8, chunks):
+                acc = (acc + _mix16(data, i * 16, (i - 8) * 16 + 3)) & _MASK
+            acc = (acc + _mix16(data, n - 16, 119)) & _MASK
+        return _avalanche(acc)
+    acc = [n * _P64_1 & _MASK, 0]
+    def mix_two(o1, o2, soff):
+        acc[0] = (acc[0] + _mix16(data, o1, soff)) & _MASK
+        acc[1] = (acc[1] + _mix16(data, o2, soff + 16)) & _MASK
+        acc[0] ^= (_u64(data, o2) + _u64(data, o2 + 8)) & _MASK
+        acc[1] ^= (_u64(data, o1) + _u64(data, o1 + 8)) & _MASK
+    if n <= 128:
+        rounds = ((n - 1) >> 5) + 1
+        for i in range(rounds - 1, -1, -1):
+            mix_two(i * 16, n - i * 16 - 16, i * 32)
+    else:
+        chunks = n >> 5
+        for i in range(4):
+            mix_two(i * 32, i * 32 + 16, i * 32)
+        acc[0] = _avalanche(acc[0]); acc[1] = _avalanche(acc[1])
+        for i in range(4, chunks):
+            mix_two(i * 32, i * 32 + 16, (i - 4) * 32 + 3)
+        mix_two(n - 16, n - 32, 103)
+    low = (acc[0] + acc[1]) & _MASK
+    high = (acc[0] * _P64_1 + acc[1] * _P64_4 + n * _P64_2) & _MASK
+    return (_avalanche(low), (-_avalanche(high)) & _MASK)
+
+class _Xxh3:
+    def __init__(self, bits):
+        self.bits = bits
+        self.buf = b""; self.total = 0; self.tail = b""
+        self.acc = None
+    def _accumulate(self, stripe, secret_off):
+        for i in range(8):
+            lane = _u64(stripe, i * 8)
+            v = lane ^ _u64(_SECRET, secret_off + i * 8)
+            self.acc[i ^ 1] = (self.acc[i ^ 1] + lane) & _MASK
+            self.acc[i] = (self.acc[i] + (v & 0xFFFFFFFF) * (v >> 32)) & _MASK
+    def _scramble(self):
+        for i in range(8):
+            a = self.acc[i]
+            a ^= a >> 47
+            a ^= _u64(_SECRET, 128 + i * 8)
+            self.acc[i] = a * _P32_1 & _MASK
+    def update(self, data):
+        self.total += len(data)
+        self.tail = (self.tail + data)[-64:]
+        data = self.buf + data
+        if self.acc is None:
+            if len(data) <= 240:
+                self.buf = data; return
+            self.acc = [_P32_3, _P64_1, _P64_2, _P64_3,
+                        _P64_4, _P32_2, _P64_5, _P32_1]
+        while len(data) > 1024:
+            for n in range(16):
+                self._accumulate(data[n*64:(n+1)*64], n * 8)
+            self._scramble()
+            data = data[1024:]
+        self.buf = data
+    def _merge(self, init, secret_off):
+        result = init
+        for i in range(4):
+            m = (self.acc[i*2] ^ _u64(_SECRET, secret_off + i * 16)) * \
+                (self.acc[i*2+1] ^ _u64(_SECRET, secret_off + i * 16 + 8))
+            result = (result + ((m & _MASK) ^ (m >> 64))) & _MASK
+        return _avalanche(result)
+    def hexdigest(self):
+        if self.acc is None:
+            r = _xxh3_small_medium(self.buf, self.bits)
+            if self.bits == 64:
+                return "%016x" % r
+            return "%016x%016x" % (r[1], r[0])
+        # last block (1..1024 bytes in buf) + last 64 bytes of whole input
+        saved = list(self.acc)
+        block = self.buf
+        for n in range((len(block) - 1) // 64):
+            self._accumulate(block[n*64:(n+1)*64], n * 8)
+        self._accumulate(self.tail, 192 - 71)
+        low = self._merge(self.total * _P64_1 & _MASK, 11)
+        if self.bits == 64:
+            self.acc = saved
+            return "%016x" % low
+        high = self._merge((~(self.total * _P64_2 & _MASK)) & _MASK, 192 - 75)
+        self.acc = saved
+        return "%016x%016x" % (high, low)
+
+def pure_xxhash(algo):
+    if algo == "xxh64":
+        return _Xxh64()
+    if algo == "xxh3":
+        return _Xxh3(64)
+    if algo == "xxh128":
+        return _Xxh3(128)
+    raise ValueError(algo)
+
 
 def mhl_hash_file(path, algo):
-    """分块计算 ASC MHL 规范算法哈希；缺库明确报错（退出码 3）。
-    Chunked hash with an ASC MHL algorithm; missing library errors explicitly (exit code 3).
+    """分块计算 ASC MHL 规范算法哈希；xxhash 缺库时纯 Python 兜底。
+    Chunked hash with an ASC MHL algorithm; pure-Python fallback without xxhash.
     """
     if algo in ("md5", "sha1"):
         h = hashlib.new(algo)
@@ -2165,8 +2502,9 @@ def mhl_hash_file(path, algo):
     elif algo in ("xxh64", "xxh3", "xxh128"):
         xx = _xxhash_module()
         if xx is None:
-            raise CliError("算法 %s 需要 xxhash 库，本机未安装；请改用 --algo md5 或安装 xxhash" % algo, 3)
-        h = {"xxh64": xx.xxh64, "xxh3": xx.xxh3_64, "xxh128": xx.xxh3_128}[algo]()
+            h = pure_xxhash(algo)
+        else:
+            h = {"xxh64": xx.xxh64, "xxh3": xx.xxh3_64, "xxh128": xx.xxh3_128}[algo]()
     else:
         raise CliError("不支持的 MHL 算法：%s（可选 %s）" % (algo, "/".join(MHL_ALGOS)), 2)
     with open(path, "rb") as f:
@@ -2178,17 +2516,18 @@ def mhl_hash_file(path, algo):
 
 
 def _mhl_collect(root, exclude_abs=None):
-    """收集清单范围文件：忽略 .DS_Store 与任意层 ascmhl 目录；
-    隐藏文件照常收录；符号链接（文件/目录）跳过并计数，不跟随。
-    Collect files in manifest scope: ignore .DS_Store and ascmhl dirs at any depth; hidden files
-    included; symlinks (file/dir) skipped and counted, never followed.
+    """收集清单范围文件：忽略 .DS_Store、._* 与任意层 ascmhl/.Spotlight-V100/
+    .fseventsd/.Trashes 目录；其余隐藏文件照常收录；符号链接跳过并计数，不跟随。
+    Collect files in manifest scope: ignore .DS_Store, ._* and ascmhl/.Spotlight-V100/
+    .fseventsd/.Trashes dirs at any depth; other hidden files included; symlinks skipped
+    and counted, never followed.
     """
     items, skipped = [], []
     for dirpath, dirnames, filenames in os.walk(root):
         keep = []
         for d in sorted(dirnames):
             full = os.path.join(dirpath, d)
-            if d == "ascmhl":
+            if d in MHL_IGNORE_DIRS:
                 continue
             if os.path.islink(full):
                 skipped.append(os.path.relpath(full, root).replace(os.sep, "/"))
@@ -2196,7 +2535,7 @@ def _mhl_collect(root, exclude_abs=None):
             keep.append(d)
         dirnames[:] = keep
         for name in sorted(filenames):
-            if name == ".DS_Store":
+            if name == ".DS_Store" or name.startswith("._"):
                 continue
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, root).replace(os.sep, "/")
@@ -2300,21 +2639,20 @@ def create_mhl(root, algo=None, process="in-place", out=None, force=False):
     """
     if process not in ("in-place", "transfer"):
         raise CliError("--process 只支持 in-place 或 transfer", 2)
-    if algo is None:
-        algo = "xxh64" if _xxhash_module() is not None else "md5"
-    algo = algo.lower()
-    if algo not in MHL_ALGOS:
+    algo = algo.lower() if algo else None
+    if algo and algo not in MHL_ALGOS:
         raise CliError("不支持的 MHL 算法：%s（可选 %s）" % (algo, "/".join(MHL_ALGOS)), 2)
     out_abs = prepare_out(out, force) if out else None
     items, skipped = _mhl_collect(root, exclude_abs=out_abs)
     if not items:
         raise CliError("目录里没有可收录文件（空目录或全被忽略），不生成空清单：%s" % root, 3)
-    for it in items:
-        it["hash"] = mhl_hash_file(it["full"], algo)
 
     generation, chain_path, actions = None, None, {}
     if out_abs:
         manifest = out_abs
+        algo = algo or "xxh64"
+        for it in items:
+            it["hash"] = mhl_hash_file(it["full"], algo)
         actions = {it["path"]: "original" for it in items}
     else:
         hist_dir = os.path.join(root, "ascmhl")
@@ -2327,11 +2665,20 @@ def create_mhl(root, algo=None, process="in-place", out=None, force=False):
                     entries.append({"sequencenr": len(entries) + 1, "path": name,
                                     "c4": mhl_hash_file(os.path.join(hist_dir, name), "c4")})
         prev = {}
+        prev_algo = None
         for e in entries:
             prev_path = os.path.join(hist_dir, os.path.basename(e["path"]))
             if os.path.isfile(prev_path):
                 for rec in parse_mhl(prev_path, allow_empty=True):
                     prev[rec["file"]] = rec["hashes"]
+                    if rec["hashes"]:
+                        prev_algo = next(iter(rec["hashes"]))
+        # 续写沿用上一代算法（没指定 --algo 时）：不换算法、全标 original 断链义
+        # Continuation inherits the previous generation's algorithm (when --algo is not
+        # given): no algorithm switch, no all-original chain break.
+        algo = algo or prev_algo or "xxh64"
+        for it in items:
+            it["hash"] = mhl_hash_file(it["full"], algo)
         for it in items:
             old = prev.get(it["path"]) or {}
             if not old:
@@ -2343,8 +2690,7 @@ def create_mhl(root, algo=None, process="in-place", out=None, force=False):
                 # Algorithm changed: recompute with a previous-generation algorithm to decide
                 # verified/failed.
                 check_algo = next((a for a in ("md5", "sha1", "c4", "xxh64", "xxh3", "xxh128")
-                                   if a in old and (a in ("md5", "sha1", "c4")
-                                                    or _xxhash_module() is not None)), None)
+                                   if a in old), None)
                 if check_algo:
                     actions[it["path"]] = ("verified" if mhl_hash_file(it["full"], check_algo) == old[check_algo]
                                            else "failed")
@@ -2480,8 +2826,8 @@ def cmd_verify_mhl_check(args, json_mode):
             size_diff.append(rel)
             continue
         computable = [a for a in e["hashes"]
-                      if a in ("md5", "sha1", "c4", "sha256", "sha512")
-                      or (a in ("xxh64", "xxh3", "xxh128") and _xxhash_module() is not None)]
+                      if a in ("md5", "sha1", "c4", "sha256", "sha512",
+                               "xxh64", "xxh3", "xxh128")]
         if not computable:
             unsupported.append({"file": rel, "algorithms": sorted(e["hashes"])})
             continue
@@ -2581,10 +2927,10 @@ def analyzer_py_path():
 
 # 达芬奇脚本接口路径：与 Analyzer 顶部同口径。Studio 版 fusionscript.so 在
 # "DaVinci Resolve Studio.app" 下，不设 RESOLVE_SCRIPT_LIB 时 DaVinciResolveScript
-# 默认去普通版路径找，Studio 机器上 dlopen 直接失败（2026-12-18 作者 Mac 实测）。
+# 默认去普通版路径找，Studio 机器上 dlopen 直接失败（2026-12-18 Jamie 的 Mac 实测）。
 # DaVinci scripting path: same basis as the Analyzer header. Studio's fusionscript.so lives under
 # "DaVinci Resolve Studio.app"; without RESOLVE_SCRIPT_LIB, DaVinciResolveScript looks in the
-# free-edition path and dlopen fails outright on Studio machines (verified on the author's Mac,
+# free-edition path and dlopen fails outright on Studio machines (verified on Jamie's Mac,
 # 2026-12-18).
 RESOLVE_SCRIPT_API_DEFAULT = ("/Library/Application Support/Blackmagic Design/"
                               "DaVinci Resolve/Developer/Scripting")
@@ -3526,8 +3872,9 @@ SKILL_HEADER = """# J-DIT CLI — Agent 技能说明
 
 - 场记合并前先 `sheets inspect` 探查列识别；手写扫描 PDF 不能直接传入，先转录成
   CSV/XLSX，拿不准处标 (?)。未匹配条目不擅自删除或改名，清单弹给人工。
-- Silverstack 导入在人工确认合并结果后跑；摄影参数各自成列，不拼进 Comment
-  （引擎已保证，不要二次加工 CSV 把参数拼回去）。导出有未匹配也会退出码 1 并给清单。
+- Silverstack 导入在人工确认合并结果后跑；回填表只带场/镜/条/Label 成绩/
+  Comment/Notes，摄影参数在合并 CSV 各自成列不拼进 Comment，Silverstack 侧
+  靠素材原生元数据。导出有未匹配也会退出码 1 并给清单。
 - 素材检索表逐日累积、杀青交制片；**这不是 OK 选择，不要从中筛 OK 条目**
   （OK 清单是单独命令 `sheets export ok-list`、单独产出）。
 - verify 只用于小文件拷贝核对与 MHL 复核，素材校验由 Silverstack 完成；
@@ -3596,9 +3943,10 @@ Look up one command with `jdit schema <command> --json`.
 - Before merging sheets, run `sheets inspect` to probe column recognition. Handwritten
   scanned PDFs cannot be passed directly; transcribe to CSV/XLSX first and mark
   uncertain spots with (?). Never delete or rename unmatched items automatically.
-- Run the Silverstack import only after a human confirms the merge. Camera parameters
-  stay in their own columns, never folded into Comment (the engine guarantees this;
-  do not re-process the CSV to fold them back). Unmatched rows still exit 1 with a list.
+- Run the Silverstack import only after a human confirms the merge. The write-back
+  carries scene/shot/take/Label grade/Comment/Notes only; camera parameters stay in
+  their own columns in the merged CSV, never folded into Comment, and come from
+  embedded media metadata on the Silverstack side. Unmatched rows still exit 1.
 - The material index accumulates day by day and goes to production at wrap;
   **it is not an OK selection — never filter OK takes from it** (the OK list is the
   separate `sheets export ok-list` command and output).
